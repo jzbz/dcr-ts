@@ -12,7 +12,7 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { Writer } from "./bytes.js";
+import { shown, Writer } from "./bytes.js";
 import { scriptParses } from "./script.js";
 import { packVersion, type Transaction } from "./tx.js";
 
@@ -46,13 +46,13 @@ export function isSignableSigHashType(hashType: number): boolean {
 /** Throw unless `hashType` is one dcrd's engine accepts. */
 export function assertSignableSigHashType(hashType: number): void {
   if (!isSignableSigHashType(hashType)) {
-    const shown = Number.isInteger(hashType)
+    const label = Number.isInteger(hashType)
       ? `0x${Number(hashType).toString(16)}`
-      : String(hashType);
+      : shown(hashType);
     throw err(
       "invalid-hash-type",
       "sighash",
-      `hash type ${shown} is not one dcrd accepts (All/None/Single, optionally |AnyOneCanPay)`,
+      `hash type ${label} is not one dcrd accepts (All/None/Single, optionally |AnyOneCanPay)`,
     );
   }
 }
@@ -110,13 +110,13 @@ export function calcSignatureHash(
   // truncated, so a verifier would recompute a different hash and the signature
   // could never verify. Reject rather than silently produce that.
   if (!Number.isInteger(hashType) || hashType < 0 || hashType > 0xff) {
-    throw err("invalid-hash-type", "sighash", `hash type must be a byte (0..255), got ${hashType}`);
+    throw err("invalid-hash-type", "sighash", `hash type must be a byte (0..255), got ${shown(hashType)}`);
   }
   // NaN and fractional indices slip past both comparisons below (every relational
   // test against NaN is false), leaving a hash that commits the subScript to no
   // input at all.
   if (!Number.isInteger(idx)) {
-    throw err("not-an-integer", "sighash", `input index must be an integer, got ${idx}`);
+    throw err("not-an-integer", "sighash", `input index must be an integer, got ${shown(idx)}`);
   }
 
   const masked = hashType & SIG_HASH_MASK;

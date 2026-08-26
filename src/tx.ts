@@ -12,7 +12,7 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { copyOf, isBytes, Reader, typeName, Writer } from "./bytes.js";
+import { copyOf, isBytes, Reader, shown, typeName, Writer } from "./bytes.js";
 
 /** Transaction serialization selectors (encoded in the version word). */
 export enum TxSerializeType {
@@ -105,7 +105,7 @@ export function packVersion(version: number, serType: number): number {
     throw err(
       Number.isInteger(version) ? "out-of-range" : "not-an-integer",
       "tx.version",
-      `expected an integer in 0..2^16-1, got ${version}`,
+      `expected an integer in 0..2^16-1, got ${shown(version)}`,
     );
   }
   // The same argument, for the other half of the word. `<<` coerces its left
@@ -124,7 +124,7 @@ export function packVersion(version: number, serType: number): number {
     throw err(
       Number.isInteger(serType) ? "out-of-range" : "not-an-integer",
       "tx.serializeType",
-      `expected an integer in 0..${MAX_SERIALIZE_TYPE}, got ${serType}`,
+      `expected an integer in 0..${MAX_SERIALIZE_TYPE}, got ${shown(serType)}`,
     );
   }
   return ((serType << 16) | version) >>> 0;
@@ -181,7 +181,7 @@ export class Transaction {
         "out-of-range",
         "tx.addInput",
         `outpoint tree must be ${TxTree.Regular} (regular) or ${TxTree.Stake} (stake), ` +
-          `got ${previousOutPoint.tree}`,
+          `got ${shown(previousOutPoint.tree)}`,
       );
     }
     this.inputs.push({

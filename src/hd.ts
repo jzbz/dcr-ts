@@ -54,7 +54,7 @@ import { err } from "./errors.js";
 import { hmac } from "@noble/hashes/hmac";
 import { sha512 } from "@noble/hashes/sha512";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
-import { copyOf, typeName } from "./bytes.js";
+import { copyOf, shown, typeName } from "./bytes.js";
 import { hash160 } from "./hash.js";
 import {
   isValidPrivateKey,
@@ -90,7 +90,7 @@ export const MAX_EXTENDED_KEY_LENGTH = maxBase58Length(SERIALIZED_LENGTH + 4);
  */
 export function hardened(index: number): number {
   if (!Number.isInteger(index) || index < 0 || index >= HARDENED_OFFSET) {
-    throw err(Number.isInteger(index) ? "out-of-range" : "not-an-integer", "hardened", `index must be an integer in 0..2^31-1, got ${index}`);
+    throw err(Number.isInteger(index) ? "out-of-range" : "not-an-integer", "hardened", `index must be an integer in 0..2^31-1, got ${shown(index)}`);
   }
   return (index + HARDENED_OFFSET) >>> 0;
 }
@@ -250,7 +250,7 @@ export class ExtendedKey {
     // round-tripped. (dcrd keeps depth as a uint16 and serializes depth%256, so
     // it will happily derive further and wrap; this is the stricter choice.)
     if (this.depth >= 255) throw err("max-depth", "ExtendedKey.derive", "cannot derive beyond depth 255, which is all a single byte can serialize");
-    if (!Number.isInteger(index)) throw err("not-an-integer", "ExtendedKey.derive", `index must be an integer, got ${index}`);
+    if (!Number.isInteger(index)) throw err("not-an-integer", "ExtendedKey.derive", `index must be an integer, got ${shown(index)}`);
     if (index < 0 || index > 0xffffffff) throw err("out-of-range", "ExtendedKey.derive", `index ${index} is outside 0..2^32-1`);
     const idx = index >>> 0;
     const isHardened = idx >= HARDENED_OFFSET;
@@ -357,7 +357,10 @@ export class ExtendedKey {
       const numStr = isH ? raw.slice(0, -1) : raw;
       // Strict decimal only — `Number()` would accept "0x10", "1e2", "", etc.
       if (!/^\d+$/.test(numStr)) {
-        throw err("invalid-path", "ExtendedKey.derivePath", `invalid path element '${raw}'`);
+        // `shown` caps and escapes: a path segment is any run of characters
+        // between slashes, so this is the one message here whose length the
+        // caller picks outright.
+        throw err("invalid-path", "ExtendedKey.derivePath", `invalid path element ${shown(raw)}`);
       }
       const n = Number(numStr);
       if (n >= HARDENED_OFFSET) {

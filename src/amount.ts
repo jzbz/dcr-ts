@@ -6,6 +6,7 @@
  * floating point would introduce around 21 million coins.
  */
 import { err } from "./errors.js";
+import { shown } from "./bytes.js";
 
 /** Atoms in one DCR. */
 export const ATOMS_PER_COIN = 100_000_000n;
@@ -19,7 +20,7 @@ export const COIN_DECIMALS = 8;
  */
 export function dcrToAtoms(dcr: string): bigint {
   const s = dcr.trim();
-  if (!/^-?\d+(\.\d+)?$/.test(s)) throw err("invalid-amount", "dcrToAtoms", `cannot parse "${dcr}"`);
+  if (!/^-?\d+(\.\d+)?$/.test(s)) throw err("invalid-amount", "dcrToAtoms", `cannot parse ${shown(dcr)}`);
   const negative = s.startsWith("-");
   const body = negative ? s.slice(1) : s;
   const [intPart = "0", fracPart = ""] = body.split(".");

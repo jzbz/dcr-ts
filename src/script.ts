@@ -6,7 +6,7 @@
  * wallet needs to build and recognise: P2PKH, P2SH and bare P2PK.
  */
 import { err } from "./errors.js";
-import { copyOf, isBytes, typeName } from "./bytes.js";
+import { copyOf, isBytes, shown, typeName } from "./bytes.js";
 import { assertCompressedPubKey, isValidEd25519PublicKey } from "./keys.js";
 
 // The opcodes referenced by this library. Decred's opcode table matches
@@ -169,7 +169,7 @@ export function payToPubKeyHashScript(hash160: Uint8Array): Uint8Array {
 export function payToPubKeyHashAltScript(hash160: Uint8Array, sigType: 1 | 2): Uint8Array {
   assertHash160(hash160, "payToPubKeyHashAlt");
   if (hash160.length !== 20) throw err("bad-length", "payToPubKeyHashAlt", `hash must be 20 bytes, got ${hash160.length}`);
-  if (sigType !== 1 && sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyHashAlt", `sigType must be 1 or 2, got ${sigType}`);
+  if (sigType !== 1 && sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyHashAlt", `sigType must be 1 or 2, got ${shown(sigType)}`);
   const out = new Uint8Array(26);
   out[0] = OP.DUP;
   out[1] = OP.HASH160;
@@ -244,7 +244,7 @@ export function payToPubKeyAltScript(pubKey: Uint8Array, sigType: 1 | 2): Uint8A
     out[34] = OP.CHECKSIGALT;
     return out;
   }
-  if (sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyAlt", `sigType must be 1 or 2, got ${sigType}`);
+  if (sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyAlt", `sigType must be 1 or 2, got ${shown(sigType)}`);
   assertCompressedPubKey(pubKey, "payToPubKeyAlt");
   const out = new Uint8Array(36);
   out[0] = OP.DATA_33;

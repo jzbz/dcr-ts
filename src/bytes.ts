@@ -25,7 +25,7 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
     throw err(
       "not-an-integer",
       "copyOf",
-      `offset and length must be non-negative integers, got ${off}, ${n}`,
+      `offset and length must be non-negative integers, got ${shown(off)}, ${shown(n)}`,
     );
   }
   if (off + n > src.length) {
@@ -69,6 +69,51 @@ export function typeName(v: unknown): string {
   return Object.prototype.toString.call(v).slice(8, -1).toLowerCase();
 }
 
+/** Longest run of a caller's own text repeated back in an error message. */
+const MAX_SHOWN_LENGTH = 32;
+
+/**
+ * Render a rejected argument for an error message without letting the argument
+ * decide what the message says.
+ *
+ * Plain `${v}` has two problems on a validation path, and both only show up for
+ * the values that fail. It calls the argument's own `toString`, so an object can
+ * write anything it likes into the message — newlines that split a log line in
+ * two, an ESC that starts a terminal escape sequence, a megabyte of text. And
+ * a string argument is echoed verbatim, so a pasted address carrying a control
+ * character carries it straight through. Neither is a break in this library,
+ * which logs nothing, but the message is the one thing here that routinely ends
+ * up in someone else's log file or UI.
+ *
+ * So: numbers and the other primitives render as themselves, strings are quoted
+ * with control characters escaped and long ones clipped, and anything else is
+ * named by type rather than asked what it would like to say.
+ */
+export function shown(v: unknown): string {
+  if (typeof v === "string") {
+    const head = v.length > MAX_SHOWN_LENGTH ? v.slice(0, MAX_SHOWN_LENGTH) : v;
+    let out = "";
+    for (const ch of head) {
+      const c = ch.codePointAt(0)!;
+      out += c < 0x20 || c === 0x7f ? `\\u${c.toString(16).padStart(4, "0")}` : ch;
+    }
+    const clipped = v.length > MAX_SHOWN_LENGTH ? `… (${v.length} characters)` : "";
+    return `"${out}"${clipped}`;
+  }
+  // Numbers keep rendering exactly as they did, so no message with a length or
+  // an index in it moves.
+  if (
+    typeof v === "number" ||
+    typeof v === "bigint" ||
+    typeof v === "boolean" ||
+    v === null ||
+    v === undefined
+  ) {
+    return String(v);
+  }
+  return typeName(v);
+}
+
 /** Reject a value that would be silently truncated by a fixed-width write. */
 function checkUint(v: number, bits: number, who: string): void {
   // Without this, `v & 0xff` quietly turns NaN into 0, -1 into 255 and 2**32
@@ -77,7 +122,7 @@ function checkUint(v: number, bits: number, who: string): void {
     throw err(
       Number.isInteger(v) ? "out-of-range" : "not-an-integer",
       `Writer.${who}`,
-      `expected an integer in 0..2^${bits}-1, got ${v}`,
+      `expected an integer in 0..2^${bits}-1, got ${shown(v)}`,
     );
   }
 }

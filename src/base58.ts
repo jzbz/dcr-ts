@@ -9,6 +9,7 @@
  */
 import { err } from "./errors.js";
 import { hash256 } from "./hash.js";
+import { shown } from "./bytes.js";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BASE = 58n;
@@ -67,7 +68,12 @@ export function base58Decode(str: string): Uint8Array {
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
     const val = code < 128 ? INDEX[code]! : 255;
-    if (val === 255) throw err("invalid-base58", "base58Decode", `invalid character '${str[i]}' at index ${i}`);
+    // `shown` rather than the raw character: this is the everyday
+    // paste-an-address path, so the offending code unit is attacker-chosen by
+    // definition, and a newline or an ESC embedded verbatim in the message
+    // splits a log line or starts a terminal escape sequence in whatever renders
+    // it. Escaped, it still says exactly which character it was.
+    if (val === 255) throw err("invalid-base58", "base58Decode", `invalid character ${shown(str[i])} at index ${i}`);
     num = num * BASE + BigInt(val);
   }
 

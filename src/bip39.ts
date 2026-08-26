@@ -11,6 +11,7 @@
  * check does. Import the list you need from `@scure/bip39/wordlists/…`.
  */
 import { err } from "./errors.js";
+import { shown } from "./bytes.js";
 import {
   entropyToMnemonic as scureEntropyToMnemonic,
   generateMnemonic as scureGenerateMnemonic,
@@ -66,7 +67,7 @@ export function generateMnemonic(strength = 128, wordlist: Wordlist = english): 
     throw err(
       Number.isInteger(strength) ? "out-of-range" : "not-an-integer",
       "generateMnemonic",
-      `strength must be 128, 160, 192, 224 or 256 bits, got ${strength}`,
+      `strength must be 128, 160, 192, 224 or 256 bits, got ${shown(strength)}`,
     );
   }
   assertWordlist(wordlist, "generateMnemonic");

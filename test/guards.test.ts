@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ExtendedKey, MAX_EXTENDED_KEY_LENGTH } from "../src/hd.js";
+import { ExtendedKey, hardened, MAX_EXTENDED_KEY_LENGTH } from "../src/hd.js";
 import { MAX_ADDRESS_LENGTH, decodeAddress, isValidAddress } from "../src/address.js";
 import { MAX_WIF_LENGTH, decodeWif, encodeWif, SignatureType } from "../src/wif.js";
 import { maxBase58Length } from "../src/base58.js";
@@ -50,13 +50,18 @@ import {
   scalarToBytes,
 } from "../src/keys.js";
 import { blake256, hash160 } from "../src/hash.js";
-import { Transaction, TxTree } from "../src/tx.js";
-import { Writer } from "../src/bytes.js";
+import { packVersion, Transaction, TxTree } from "../src/tx.js";
+import { copyOf, Writer } from "../src/bytes.js";
+import { dcrToAtoms } from "../src/amount.js";
 import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
 
 const priv = hexToBytes(vectors.keys.privHex);
 const pkh = hexToBytes(vectors.keys.pubkeyHash160);
 const subScript = payToPubKeyHashScript(pkh);
+
+function masterKey(): ExtendedKey {
+  return ExtendedKey.fromSeed(new Uint8Array(32).fill(3), networks.mainnet);
+}
 
 function oneInputTx(): Transaction {
   const tx = new Transaction();
@@ -731,6 +736,71 @@ describe("typed errors", () => {
       // The message still reads for humans, and names the operation.
       expect((caught as DcrError).message).toMatch(/^\w[\w.]*: \S/);
       expect((caught as DcrError).name).toBe("DcrError");
+    }
+  });
+
+  test("no thrown message carries content the caller chose", () => {
+    // Two ways a caller's value used to reach the message verbatim: a string
+    // echoed as-is (a pasted address with a newline or an ESC in it), and an
+    // object's own `toString` invoked by the interpolation. Neither is a break
+    // in a library that logs nothing, but the message is exactly what ends up in
+    // someone else's log line or UI, and unbounded echo makes it a log-flood
+    // primitive besides.
+    const INJ = "[31mINJECT\nSECOND LINE ";
+    const hostile = { toString: () => INJ, valueOf: () => INJ };
+    const huge = "9".repeat(200);
+
+    // `viaObject` marks the cases where the caller's value is an object: there,
+    // its `toString` must never run at all. Where the value is a string, the
+    // text is legitimately echoed back — escaped and clipped, not redacted.
+    const calls: Array<[string, () => unknown, boolean]> = [
+      ["base58Decode via decodeAddress", () => decodeAddress("Ds" + INJ, networks.mainnet), false],
+      ["hardened", () => hardened(hostile as unknown as number), true],
+      ["ExtendedKey.derive", () => masterKey().derive(hostile as unknown as number), true],
+      ["ExtendedKey.derivePath", () => masterKey().derivePath("m/" + INJ), false],
+      ["derivePath long segment", () => masterKey().derivePath("m/" + huge + "x"), false],
+      ["copyOf", () => copyOf(new Uint8Array(4), hostile as unknown as number, 1), true],
+      ["Writer.u32", () => new Writer().u32(hostile as unknown as number), true],
+      ["Writer.varInt", () => new Writer().varInt(hostile as unknown as number), true],
+      ["addInput tree", () => oneInputTx().addInput({ hash: new Uint8Array(32), index: 0, tree: hostile as unknown as number }), true],
+      ["calcSignatureHash hash type", () => calcSignatureHash(subScript, hostile as unknown as number, oneInputTx(), 0), true],
+      ["calcSignatureHash index", () => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), hostile as unknown as number), true],
+      ["assertSignableSigHashType", () => assertSignableSigHashType(hostile as unknown as number), true],
+      ["generateMnemonic", () => generateMnemonic(hostile as unknown as number), true],
+      ["dcrToAtoms", () => dcrToAtoms(INJ), false],
+      ["dcrToAtoms long", () => dcrToAtoms(huge + "x"), false],
+      ["payToPubKeyHashAltScript sigType", () => payToPubKeyHashAltScript(pkh, hostile as unknown as 1), true],
+      ["packVersion version", () => packVersion(hostile as unknown as number, 0), true],
+      ["packVersion serType", () => packVersion(1, hostile as unknown as number), true],
+      ["tx.version via serialize", () => {
+        const tx = oneInputTx();
+        tx.version = hostile as unknown as number;
+        return tx.serialize();
+      }, true],
+      ["tx.version long", () => {
+        const tx = oneInputTx();
+        tx.version = (huge + "x") as unknown as number;
+        return tx.serialize();
+      }, false],
+    ];
+
+    for (const [who, fn, viaObject] of calls) {
+      let message = "";
+      try {
+        fn();
+      } catch (e) {
+        expect(e, who).toBeInstanceOf(DcrError);
+        message = (e as DcrError).message;
+      }
+      expect(message, `${who} threw nothing`).not.toBe("");
+      // No control characters, whatever the source: the message stays one line
+      // and cannot start a terminal escape sequence.
+      // eslint-disable-next-line no-control-regex
+      expect(message, `${who}: ${JSON.stringify(message)}`).not.toMatch(/[\u0000-\u001f\u007f]/);
+      // Bounded, so a long argument cannot become a long log line.
+      expect(message.length, `${who} message length`).toBeLessThan(200);
+      // An object never gets to speak: its `toString`/`valueOf` is not called.
+      if (viaObject) expect(message, `${who} invoked toString`).not.toContain("INJECT");
     }
   });
 
