@@ -394,6 +394,52 @@ describe("WIF", () => {
     expect(makeWif(SignatureType.SchnorrSecp256k1, secpKey)).toBe(w.wif_schnorr);
   });
 
+  test("a corrupted WIF fails its checksum instead of decoding to another key", () => {
+    // Nothing exercised this loop: the only negative WIF in the suite is
+    // "nonsense", which fails on length long before the checksum, so deleting
+    // the comparison outright left every test green. It is the one thing
+    // standing between a mistyped character and silently importing a different
+    // private key, and Decred's WIF checksum is a *single* BLAKE-256 — a
+    // different construction from the double-hashed base58check the address
+    // tests cover, so it needs its own case.
+    const w = vectors.keys.wif.mainnet!;
+    const good = w.wif;
+    expect(decodeWif(good).signatureType).toBe(SignatureType.Ecdsa);
+
+    // Flip one character of the encoded checksum region (the tail), keeping the
+    // length and the alphabet valid so the decode reaches the comparison.
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let flipped = 0;
+    for (let i = good.length - 6; i < good.length; i++) {
+      const c = good[i]!;
+      const j = (alphabet.indexOf(c) + 1) % alphabet.length;
+      const bad = good.slice(0, i) + alphabet[j]! + good.slice(i + 1);
+      if (bad === good || bad.length !== good.length) continue;
+      // Some flips change the decoded length instead; those fail earlier, which
+      // is still a rejection. Only assert that nothing decodes successfully.
+      const code = errorCode(() => decodeWif(bad));
+      expect(["bad-checksum", "bad-length"], `flip at ${i}: ${code}`).toContain(code);
+      if (code === "bad-checksum") flipped++;
+    }
+    // And at least one of them reached the checksum comparison specifically, so
+    // this test cannot pass with that loop removed.
+    expect(flipped).toBeGreaterThan(0);
+
+    // The payload half matters just as much: corrupt the key itself and the
+    // checksum must catch it rather than hand back the altered key.
+    const key = hexToBytes(vectors.keys.privHex);
+    const payload = new Uint8Array(35);
+    payload[0] = networks.mainnet.privateKeyId[0]!;
+    payload[1] = networks.mainnet.privateKeyId[1]!;
+    payload[2] = SignatureType.Ecdsa;
+    payload.set(key, 3);
+    const full = new Uint8Array(39);
+    full.set(payload);
+    full.set(blake256(payload).subarray(0, 4), 35);
+    full[10]! ^= 0x01; // one bit of the private key, checksum left stale
+    expect(errorCode(() => decodeWif(base58Encode(full)))).toBe("bad-checksum");
+  });
+
   test("an unknown suite byte is refused by both halves of the codec", () => {
     const key = hexToBytes(vectors.keys.privHex);
     // dcrd's DecodeWIF has no default arm here and returns a WIF holding a nil
