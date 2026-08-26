@@ -1,5 +1,8 @@
 # dcr-ts
 
+[![CI](https://github.com/jzbz/dcr-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/jzbz/dcr-ts/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dcr-ts)](https://www.npmjs.com/package/dcr-ts)
+
 Decred (DCR) primitives for TypeScript: **BLAKE-256**, addresses, WIF, **BIP32
 HD keys** with Decred serialization, BIP39 mnemonics, the **transaction wire
 format**, the **Decred signature hash**, and **low-S ECDSA** P2PKH signing.
