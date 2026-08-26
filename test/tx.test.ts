@@ -338,17 +338,53 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
 
   test("signP2PKHInputs is byte-identical to signing one at a time", () => {
     const priv = hexToBytes(vectors.keys.privHex);
-    for (const n of [1, 2, 8]) {
-      const oneByOne = nInOut(n);
-      const batched = nInOut(n);
-      for (let i = 0; i < n; i++) signP2PKHInput(oneByOne, i, outScript, priv);
-      signP2PKHInputs(
-        batched,
-        Array.from({ length: n }, (_, i) => ({ idx: i, subScript: outScript, privateKey: priv })),
-      );
-      expect(bytesToHex(batched.serialize()), `n=${n}`).toBe(bytesToHex(oneByOne.serialize()));
-      expect(batched.fullTxid(), `n=${n} fullTxid`).toBe(oneByOne.fullTxid());
+    // All six hash types dcrd accepts, not just the default. Only `All` without
+    // `AnyOneCanPay` actually uses the cached prefix; the other five ignore it
+    // and hash each input independently, and that "ignored" path was the half
+    // this test never covered.
+    const hashTypes = [
+      SigHashType.All,
+      SigHashType.None,
+      SigHashType.Single,
+      SigHashType.All | SigHashType.AnyOneCanPay,
+      SigHashType.None | SigHashType.AnyOneCanPay,
+      SigHashType.Single | SigHashType.AnyOneCanPay,
+    ];
+    for (const hashType of hashTypes) {
+      for (const n of [1, 2, 8]) {
+        const oneByOne = nInOut(n);
+        const batched = nInOut(n);
+        for (let i = 0; i < n; i++) signP2PKHInput(oneByOne, i, outScript, priv, hashType);
+        signP2PKHInputs(
+          batched,
+          Array.from({ length: n }, (_, i) => ({ idx: i, subScript: outScript, privateKey: priv })),
+          hashType,
+        );
+        const label = `hashType=0x${hashType.toString(16)} n=${n}`;
+        expect(bytesToHex(batched.serialize()), label).toBe(bytesToHex(oneByOne.serialize()));
+        expect(batched.fullTxid(), `${label} fullTxid`).toBe(oneByOne.fullTxid());
+        // Every input really was signed — an empty script would satisfy the
+        // equality above without either path doing any work.
+        for (let i = 0; i < n; i++) {
+          expect(batched.inputs[i]!.signatureScript.length, `${label} input ${i}`).toBeGreaterThan(0);
+        }
+      }
     }
+    // Uncompressed keys go down the same builder, so the flag has to survive
+    // the batched path too.
+    const oneByOne = nInOut(3);
+    const batched = nInOut(3);
+    for (let i = 0; i < 3; i++) signP2PKHInput(oneByOne, i, outScript, priv, SigHashType.All, false);
+    signP2PKHInputs(
+      batched,
+      Array.from({ length: 3 }, (_, i) => ({
+        idx: i,
+        subScript: outScript,
+        privateKey: priv,
+        compressed: false,
+      })),
+    );
+    expect(bytesToHex(batched.serialize()), "uncompressed").toBe(bytesToHex(oneByOne.serialize()));
   });
 
   test("signP2PKHInputs still rejects a hash type dcrd would not accept", () => {

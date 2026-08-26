@@ -103,13 +103,14 @@ export function rawTxInSignature(
   subScript: Uint8Array,
   hashType: SigHashType | number,
   privateKey: Uint8Array,
+  cachedPrefix?: Uint8Array,
 ): Uint8Array {
   // Only the six hash types dcrd's engine accepts can produce a spendable input.
   // calcSignatureHash still computes a hash for other byte values, matching
   // dcrd's split between hashing and validation, but there is no reason to hand
   // back a signature that cannot be redeemed.
   assertSignableSigHashType(hashType);
-  const hash = calcSignatureHash(subScript, hashType, tx, idx);
+  const hash = calcSignatureHash(subScript, hashType, tx, idx, cachedPrefix);
   const der = signHash(hash, privateKey);
   const out = new Uint8Array(der.length + 1);
   out.set(der);
@@ -128,8 +129,9 @@ export function signatureScript(
   hashType: SigHashType | number,
   privateKey: Uint8Array,
   compressed = true,
+  cachedPrefix?: Uint8Array,
 ): Uint8Array {
-  const rawSig = rawTxInSignature(tx, idx, subScript, hashType, privateKey);
+  const rawSig = rawTxInSignature(tx, idx, subScript, hashType, privateKey, cachedPrefix);
   const pubKey = publicKeyFromPrivate(privateKey, compressed);
   const a = pushData(rawSig);
   const b = pushData(pubKey);
@@ -203,18 +205,21 @@ export function signP2PKHInputs(
   assertSignableSigHashType(hashType);
   const cachedPrefix = sigHashPrefixAll(tx);
   for (const { idx, subScript, privateKey, compressed = true } of toSign) {
-    const hash = calcSignatureHash(subScript, hashType, tx, idx, cachedPrefix);
-    const der = signHash(hash, privateKey);
-    const rawSig = new Uint8Array(der.length + 1);
-    rawSig.set(der);
-    rawSig[der.length] = hashType & 0xff;
-    const pubKey = publicKeyFromPrivate(privateKey, compressed);
-    const a = pushData(rawSig);
-    const b = pushData(pubKey);
-    const script = new Uint8Array(a.length + b.length);
-    script.set(a);
-    script.set(b, a.length);
-    tx.inputs[idx]!.signatureScript = script;
+    // Deliberately the same builder the single-input path uses, with the cache
+    // handed to it. This loop used to inline its own copy of `rawTxInSignature`
+    // and `signatureScript`, which left two hand-synced copies of consensus
+    // byte assembly in one file and made "batched is byte-identical to
+    // one-at-a-time" a property a test had to keep checking rather than one the
+    // code could not break.
+    tx.inputs[idx]!.signatureScript = signatureScript(
+      tx,
+      idx,
+      subScript,
+      hashType,
+      privateKey,
+      compressed,
+      cachedPrefix,
+    );
   }
   return tx;
 }
