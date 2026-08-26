@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ExtendedKey, hardened, MAX_EXTENDED_KEY_LENGTH } from "../src/hd.js";
 import { MAX_ADDRESS_LENGTH, decodeAddress, isValidAddress } from "../src/address.js";
 import { MAX_WIF_LENGTH, decodeWif, encodeWif, SignatureType } from "../src/wif.js";
-import { maxBase58Length } from "../src/base58.js";
+import { checkEncode, maxBase58Length } from "../src/base58.js";
 import {
   entropyToMnemonic,
   generateMnemonic,
@@ -802,6 +802,68 @@ describe("typed errors", () => {
       // An object never gets to speak: its `toString`/`valueOf` is not called.
       if (viaObject) expect(message, `${who} invoked toString`).not.toContain("INJECT");
     }
+  });
+
+  test("the guards a mutation could delete unnoticed", () => {
+    // Each assertion here corresponds to a guard that could be removed from
+    // src/ with the entire suite still passing. Grouped rather than scattered
+    // because what they have in common is precisely that nothing reached them.
+
+    // copyOf's overrun check. `subarray` clamps instead of throwing, so without
+    // it an over-long read silently returns a short buffer zero-padded to the
+    // requested length — a truncated key or hash that looks the right size.
+    expect(errorCode(() => copyOf(new Uint8Array(4), 0, 5))).toBe("out-of-range");
+    expect(errorCode(() => copyOf(new Uint8Array(4), 3, 2))).toBe("out-of-range");
+    expect(errorCode(() => copyOf(new Uint8Array(4), 5, 0))).toBe("out-of-range");
+    expect(copyOf(new Uint8Array(4).fill(7), 2, 2)).toEqual(Uint8Array.of(7, 7)); // exact fit still works
+
+    // assertPubKey's prefix check. Length alone admits 33 or 65 bytes of
+    // anything; the prefix is what says which serialization the bytes claim to
+    // be, and a mismatch means the remaining bytes are being read as the wrong
+    // coordinate form.
+    const compressed = publicKeyFromPrivate(priv, true);
+    const uncompressed = publicKeyFromPrivate(priv, false);
+    expect(() => assertPubKey(compressed, "t")).not.toThrow();
+    expect(() => assertPubKey(uncompressed, "t")).not.toThrow();
+    for (const bad of [0x00, 0x01, 0x04, 0x05, 0xff]) {
+      const k = Uint8Array.from(compressed);
+      k[0] = bad; // 33 bytes, but 0x04 is the uncompressed marker
+      expect(errorCode(() => assertPubKey(k, "t")), `33-byte prefix 0x${bad.toString(16)}`).toBe(
+        "invalid-public-key",
+      );
+    }
+    for (const bad of [0x02, 0x03, 0x00, 0xff]) {
+      const k = Uint8Array.from(uncompressed);
+      k[0] = bad; // 65 bytes, but 0x02/0x03 are compressed markers
+      expect(errorCode(() => assertPubKey(k, "t")), `65-byte prefix 0x${bad.toString(16)}`).toBe(
+        "invalid-public-key",
+      );
+    }
+
+    // ExtendedKey.fromSeed's 16..64 byte bound — BIP32's stated range. Outside
+    // it HMAC-SHA512 still yields a usable-looking master key, so without the
+    // check a 1-byte "seed" produces a real wallet with almost no entropy.
+    for (const n of [0, 1, 15, 65, 128]) {
+      expect(errorCode(() => ExtendedKey.fromSeed(new Uint8Array(n).fill(1), networks.mainnet)),
+        `seed ${n}`).toBe("out-of-range");
+    }
+    for (const n of [16, 32, 64]) {
+      expect(ExtendedKey.fromSeed(new Uint8Array(n).fill(1), networks.mainnet).isPrivate,
+        `seed ${n}`).toBe(true);
+    }
+
+    // decodeAddress's unknown-prefix code. Every other rejection on this path
+    // has its own code, and a UI branching on hasErrorCode needs to tell "this
+    // is not a Decred address" from "this is a testnet address" — the two are
+    // different messages to show a user.
+    const twoByte = (a: number, b: number): string =>
+      checkEncode(Uint8Array.from([a, b, ...new Uint8Array(20)]));
+    expect(errorCode(() => decodeAddress(twoByte(0x00, 0x00)))).toBe("unknown-prefix");
+    expect(errorCode(() => decodeAddress(twoByte(0xff, 0xff)))).toBe("unknown-prefix");
+    // Not merely "any bad address": a real address on another network is a
+    // *different* code, which is the distinction the guard exists to make.
+    const onTestnet = pubKeyHashAddress(pkh, networks.testnet3);
+    expect(errorCode(() => decodeAddress(onTestnet, networks.mainnet))).toBe("wrong-network");
   });
 
   test("hasErrorCode is safe on an unknown value", () => {
