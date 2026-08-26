@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/decred/base58"
 	"github.com/decred/dcrd/chaincfg/chainhash"
@@ -677,10 +678,67 @@ func main() {
 	// and the serialized bodies are identical. dcrd exposes this as the
 	// cachedPrefix argument to CalcSignatureHash; pinning it lets a signer reuse
 	// one prefix hash across every input instead of recomputing it per input.
-	out["sighashPrefixReuse"] = map[string]interface{}{
-		"tx3PrefixHash": tx3.TxHash().String(),
-		"note":          "blake256(prefixSer) == the prefix hash inside a SigHashAll sighash",
+	//
+	// The previous version of this entry emitted tx3.TxHash(), which is already
+	// pinned as tx3.txid — so it restated a value the suite had and settled
+	// nothing. What actually needs pinning is the pair: the prefix bytes whose
+	// hash is the cache, and the sighashes dcrd produces when that cache is
+	// *supplied*. If a port's cached path diverged from its uncached one, only
+	// the second half would catch it.
+	tx3PrefixSer, err := tx3.BytesPrefix()
+	ck(err)
+	// In Decred TxHash() *is* the prefix hash — the txid hashes the prefix only,
+	// which is what makes it stable under signing.
+	tx3PrefixHash := tx3.TxHash()
+	cachedHashes := map[string]string{}
+	for idx := 0; idx < 3; idx++ {
+		sh, err := txscript.CalcSignatureHash(outScript, txscript.SigHashAll, tx3, idx, &tx3PrefixHash)
+		ck(err)
+		cachedHashes[fmt.Sprintf("in%d", idx)] = hx(sh)
 	}
+	out["sighashPrefixReuse"] = map[string]interface{}{
+		"tx3PrefixSer":  hx(tx3PrefixSer),
+		"tx3PrefixHash": tx3PrefixHash.String(),
+		"cachedAll":     cachedHashes,
+		"note":          "blake256(tx3PrefixSer) is the cache; cachedAll are dcrd's SigHashAll hashes computed with it supplied",
+	}
+
+	// Whether a script tokenizes is a consensus gate: dcrd's exported
+	// CalcSignatureHash runs checkScriptParses before hashing, so a script that
+	// does not parse can never be signed against. These verdicts used to be a
+	// hand-transcribed table in the TypeScript suite — labelled ground truth
+	// from dcrd, but the one dcrd-parity claim in the repo that CI could not
+	// regenerate, and so the one that could drift silently. Generated here
+	// instead, from the same call the comment always claimed.
+	parseCases := []string{
+		"", "51", "00", "4f", "ac",
+		"76a914aabbccddeeff00112233445566778899aabbccdd88ac",
+		"76a914aabb", "21",
+		"4c", "4c05aabb", "4c00", "4c01aa", "4c02aa",
+		"4d", "4d01", "4d0100aa", "4d0500aa", "4d0000",
+		"4e", "4e01000000aa", "4effffffff", "4e00000080aa", "4effffff7f",
+		"4b", "01", "0101", "4baabbcc",
+		"ff", "baad", "6a", "6a04deadbeef", "6a05deadbeef",
+		// Boundary cases the hand table did not carry: the largest direct push,
+		// each PUSHDATA form at exactly its declared length, and a push whose
+		// length lands exactly at the end of the script.
+		"4b" + strings.Repeat("aa", 75), "4b" + strings.Repeat("aa", 74),
+		"4c4b" + strings.Repeat("aa", 75), "4cff" + strings.Repeat("aa", 255),
+		"4cff" + strings.Repeat("aa", 254), "4d0001" + strings.Repeat("aa", 256),
+		"4e00000000", "4d0000ff", "0102",
+	}
+	parseOracle := make([]map[string]interface{}, 0, len(parseCases))
+	for _, hexScript := range parseCases {
+		script, err := hex.DecodeString(hexScript)
+		ck(err)
+		// A one-input transaction is enough; only the subScript is under test.
+		_, shErr := txscript.CalcSignatureHash(script, txscript.SigHashAll, tx3, 0, nil)
+		parseOracle = append(parseOracle, map[string]interface{}{
+			"script": hexScript,
+			"parses": shErr == nil,
+		})
+	}
+	out["scriptParse"] = parseOracle
 
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

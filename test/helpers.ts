@@ -135,7 +135,16 @@ export interface DcrdVectors {
     txidWitness: string;
     txidFull: string;
   };
-  sighashPrefixReuse: { tx3PrefixHash: string; note: string };
+  sighashPrefixReuse: {
+    /** The prefix serialization whose hash is the cache. */
+    tx3PrefixSer: string;
+    tx3PrefixHash: string;
+    /** dcrd's SigHashAll hashes for tx3, computed with the cache supplied. */
+    cachedAll: Record<string, string>;
+    note: string;
+  };
+  /** Generated parse verdicts: dcrd's checkScriptParses gate, per script. */
+  scriptParse: { script: string; parses: boolean }[];
 }
 
 /**

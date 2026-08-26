@@ -994,9 +994,181 @@
   "sanity": {
     "chainhash_abc": "1833a9fa7cf4086bd5fda73da32e5a1d75b4c3f89d5c436369f9d78bb2da5c28"
   },
+  "scriptParse": [
+    {
+      "parses": true,
+      "script": ""
+    },
+    {
+      "parses": true,
+      "script": "51"
+    },
+    {
+      "parses": true,
+      "script": "00"
+    },
+    {
+      "parses": true,
+      "script": "4f"
+    },
+    {
+      "parses": true,
+      "script": "ac"
+    },
+    {
+      "parses": true,
+      "script": "76a914aabbccddeeff00112233445566778899aabbccdd88ac"
+    },
+    {
+      "parses": false,
+      "script": "76a914aabb"
+    },
+    {
+      "parses": false,
+      "script": "21"
+    },
+    {
+      "parses": false,
+      "script": "4c"
+    },
+    {
+      "parses": false,
+      "script": "4c05aabb"
+    },
+    {
+      "parses": true,
+      "script": "4c00"
+    },
+    {
+      "parses": true,
+      "script": "4c01aa"
+    },
+    {
+      "parses": false,
+      "script": "4c02aa"
+    },
+    {
+      "parses": false,
+      "script": "4d"
+    },
+    {
+      "parses": false,
+      "script": "4d01"
+    },
+    {
+      "parses": true,
+      "script": "4d0100aa"
+    },
+    {
+      "parses": false,
+      "script": "4d0500aa"
+    },
+    {
+      "parses": true,
+      "script": "4d0000"
+    },
+    {
+      "parses": false,
+      "script": "4e"
+    },
+    {
+      "parses": true,
+      "script": "4e01000000aa"
+    },
+    {
+      "parses": false,
+      "script": "4effffffff"
+    },
+    {
+      "parses": false,
+      "script": "4e00000080aa"
+    },
+    {
+      "parses": false,
+      "script": "4effffff7f"
+    },
+    {
+      "parses": false,
+      "script": "4b"
+    },
+    {
+      "parses": false,
+      "script": "01"
+    },
+    {
+      "parses": true,
+      "script": "0101"
+    },
+    {
+      "parses": false,
+      "script": "4baabbcc"
+    },
+    {
+      "parses": true,
+      "script": "ff"
+    },
+    {
+      "parses": true,
+      "script": "baad"
+    },
+    {
+      "parses": true,
+      "script": "6a"
+    },
+    {
+      "parses": true,
+      "script": "6a04deadbeef"
+    },
+    {
+      "parses": false,
+      "script": "6a05deadbeef"
+    },
+    {
+      "parses": true,
+      "script": "4baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": false,
+      "script": "4baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": true,
+      "script": "4c4baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": true,
+      "script": "4cffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": false,
+      "script": "4cffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": true,
+      "script": "4d0001aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "parses": true,
+      "script": "4e00000000"
+    },
+    {
+      "parses": true,
+      "script": "4d0000ff"
+    },
+    {
+      "parses": true,
+      "script": "0102"
+    }
+  ],
   "sighashPrefixReuse": {
-    "note": "blake256(prefixSer) == the prefix hash inside a SigHashAll sighash",
-    "tx3PrefixHash": "79bb5caf3db5d09791a2f68022810503fd074783ca015a8d3c75ff6c06c26f41"
+    "cachedAll": {
+      "in0": "ed9dda7e6fa25e97e8229abbc2f8321946644ec9bdbd4391514ddb4d67251cd3",
+      "in1": "2159453c192d341338f024c422ef5d5c92d48c97d067d095bae8c4e6f773e2f5",
+      "in2": "f89b3997bd720c455bdde22734e17cc6ea0877f0ef381598559e07d0590beb1b"
+    },
+    "note": "blake256(tx3PrefixSer) is the cache; cachedAll are dcrd's SigHashAll hashes computed with it supplied",
+    "tx3PrefixHash": "79bb5caf3db5d09791a2f68022810503fd074783ca015a8d3c75ff6c06c26f41",
+    "tx3PrefixSer": "0100010003a0000000000000000000000000000000000000000000000000000000000000000000000000f0ffffffa1000000000000000000000000000000000000000000000000000000000000000100000000f1ffffffa2000000000000000000000000000000000000000000000000000000000000000200000000f2ffffff03809698000000000000001976a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac002d31010000000000001976a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac80c3c9010000000000001976a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac39300000a05b0000"
   },
   "tx": {
     "derSig": "3045022100e706c98a142548d59dbf2cc08a22c60ccd1499c7f87eb8a7acae9dae153890790220569af9b20b05325afa8dd0daccb086b3942505be02c239967c0f652299794730",

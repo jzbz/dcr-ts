@@ -351,11 +351,42 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
   }
   const outScript = payToPubKeyHashScript(hexToBytes(vectors.keys.pubkeyHash160));
 
-  test("sigHashPrefixAll is exactly the transaction prefix hash", () => {
-    // SigHashSerializePrefix and TxSerializeNoWitness are both 1 and the bodies
-    // are identical, which is the whole reason the prefix half is reusable.
-    const tx = nInOut(4);
-    expect(bytesToHex(sigHashPrefixAll(tx))).toBe(bytesToHex(tx.hash()));
+  test("the reusable prefix hash is dcrd's, and dcrd's cached hashes match", () => {
+    // This used to assert bytesToHex(sigHashPrefixAll(tx)) === bytesToHex(tx.hash()),
+    // which is f(x) === f(x): sigHashPrefixAll's entire body is `return tx.hash()`.
+    // It could not fail under any mutation of anything. The property it meant to
+    // state — that SigHashSerializePrefix and TxSerializeNoWitness are both 1, so
+    // the prefix half of a SigHashAll preimage *is* the plain prefix hash — is
+    // a claim about dcrd, and only dcrd can settle it.
+    const g = vectors.sighashPrefixReuse;
+    const { tx, subScript } = buildFixtureTx3();
+
+    // The prefix bytes are dcrd's, so the hash below is a hash of the right thing.
+    expect(bytesToHex(tx.serializePrefix()), "prefix serialization").toBe(g.tx3PrefixSer);
+    // And the cache dcrd hands to CalcSignatureHash is what sigHashPrefixAll
+    // returns — in display order, which is how dcrd prints a chainhash.
+    expect(tx.txid(), "prefix hash").toBe(g.tx3PrefixHash);
+    expect(bytesToHex(sigHashPrefixAll(tx).slice().reverse()), "sigHashPrefixAll").toBe(
+      g.tx3PrefixHash,
+    );
+
+    // The half that actually matters: dcrd's own SigHashAll hashes, computed
+    // with the cache *supplied*, against this library's cached path. A port
+    // whose cached path diverged from its uncached one would pass every other
+    // test in this file and fail here.
+    for (let idx = 0; idx < 3; idx++) {
+      const cached = calcSignatureHash(
+        subScript,
+        SigHashType.All,
+        tx,
+        idx,
+        sigHashPrefixAll(tx),
+      );
+      expect(bytesToHex(cached), `cached in${idx}`).toBe(g.cachedAll[`in${idx}`]);
+      // Uncached agrees, which is what makes the cache safe to use at all.
+      expect(bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, idx)),
+        `uncached in${idx}`).toBe(g.cachedAll[`in${idx}`]);
+    }
   });
 
   test("a cached prefix gives byte-identical hashes for every type and index", () => {

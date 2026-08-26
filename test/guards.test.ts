@@ -53,7 +53,7 @@ import { blake256, hash160 } from "../src/hash.js";
 import { packVersion, Transaction, TxTree } from "../src/tx.js";
 import { copyOf, Writer } from "../src/bytes.js";
 import { dcrToAtoms } from "../src/amount.js";
-import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
+import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
 const priv = hexToBytes(vectors.keys.privHex);
 const pkh = hexToBytes(vectors.keys.pubkeyHash160);
@@ -75,51 +75,21 @@ function oneInputTx(): Transaction {
 }
 
 describe("signature hash guards", () => {
-  // Ground truth from dcrd: each script was passed to txscript.CalcSignatureHash,
-  // whose only structural gate is checkScriptParses, and the presence of an error
-  // recorded. All 32 agree with scriptParses.
-  const DCRD_PARSE_ORACLE: ReadonlyArray<readonly [string, boolean]> = [
-    ["", true],
-    ["51", true], // OP_1
-    ["00", true], // OP_0
-    ["4f", true], // OP_1NEGATE
-    ["ac", true], // OP_CHECKSIG
-    ["76a914aabbccddeeff00112233445566778899aabbccdd88ac", true], // real P2PKH
-    ["76a914aabb", false], // OP_DATA_20 truncated
-    ["21", false], // OP_DATA_33 with no data
-    ["4c", false], // PUSHDATA1 with no length byte
-    ["4c05aabb", false], // PUSHDATA1 claims 5, has 2
-    ["4c00", true], // PUSHDATA1 of zero bytes
-    ["4c01aa", true],
-    ["4c02aa", false],
-    ["4d", false], // PUSHDATA2 with no length
-    ["4d01", false], // PUSHDATA2 with a 1-byte length
-    ["4d0100aa", true], // PUSHDATA2 claims 1, has 1
-    ["4d0500aa", false],
-    ["4d0000", true],
-    ["4e", false], // PUSHDATA4 with no length
-    ["4e01000000aa", true],
-    // dcrd reads the 4-byte length as a signed int32, so a high bit makes it
-    // negative and it is rejected rather than treated as enormous. Its error
-    // literally reads "pushes -1 bytes".
-    ["4effffffff", false],
-    ["4e00000080aa", false], // -2147483648
-    ["4effffff7f", false], // 2147483647, larger than the script
-    ["4b", false], // OP_DATA_75 with no data
-    ["01", false], // OP_DATA_1 with no data
-    ["0101", true],
-    ["4baabbcc", false],
-    ["ff", true], // unknown opcode: tokenizes fine, would fail at execution
-    ["baad", true],
-    ["6a", true], // bare OP_RETURN
-    ["6a04deadbeef", true],
-    ["6a05deadbeef", false],
-  ];
-
-  test("scriptParses agrees with dcrd on every oracle case", () => {
-    for (const [hex, parses] of DCRD_PARSE_ORACLE) {
-      expect(scriptParses(hexToBytes(hex)), `"${hex}"`).toBe(parses);
+  test("scriptParses agrees with dcrd on every generated case", () => {
+    // These verdicts are generated, not transcribed. Each script was passed to
+    // dcrd's txscript.CalcSignatureHash — whose only structural gate is
+    // checkScriptParses — and the presence of an error recorded. The table used
+    // to live here as a literal, labelled ground truth from dcrd but produced
+    // out of band, which made it the one dcrd-parity claim in the repo that CI
+    // could not regenerate and so the only one that could drift silently.
+    const cases = nonEmpty(vectors.scriptParse, "scriptParse");
+    for (const c of cases) {
+      expect(scriptParses(hexToBytes(c.script)), `"${c.script}"`).toBe(c.parses);
     }
+    // Non-vacuous in both directions: a set that was all-accept or all-reject
+    // would pass against a predicate that ignores its argument.
+    expect(cases.filter((c) => c.parses).length, "accepting cases").toBeGreaterThan(5);
+    expect(cases.filter((c) => !c.parses).length, "rejecting cases").toBeGreaterThan(5);
     expect(scriptParses(subScript), "the library's own P2PKH script").toBe(true);
   });
 
