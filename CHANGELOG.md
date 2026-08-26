@@ -1,11 +1,10 @@
 # Changelog
 
-Notable changes per release. Dates are release dates; `Unreleased` is what is on
-`master`.
+Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
-## Unreleased
+## 0.2.0 — 2026-08-25
 
 ### Fixed — consensus
 
@@ -559,4 +558,6 @@ affect you.
 
 ## 0.1.0
 
-Initial release.
+Never released: no tag, and nothing published to npm. Kept as the record of
+what the codebase was before the fixes above, since several of those entries
+describe correcting behaviour introduced here.
