@@ -7,6 +7,14 @@ name: Release
 # never touches CI — while the artifact itself is built and attested here rather
 # than on a laptop.
 #
+# Authentication to npm is Trusted Publishing (OIDC): no token is stored in this
+# repository at all. GitHub mints a short-lived identity token for this specific
+# workflow, and npm accepts it because the package's trusted-publisher settings
+# name this repository and this filename. That means there is no long-lived
+# credential to steal, which is the whole reason to prefer it over an automation
+# token. NOTE: the trusted-publisher config matches on the *filename* of this
+# workflow, so renaming this file breaks publishing until the config is updated.
+#
 # The manual trigger exists because the push trigger alone cannot publish a tag
 # that already exists, and re-pushing a tag would mean deleting a published one.
 # It is not a weaker path: it takes a tag name and verifies that tag's signature
@@ -35,8 +43,9 @@ jobs:
     # environment: release
     permissions:
       contents: read
-      # Required for npm provenance: this is what lets npm mint a signed
-      # attestation tying the published tarball to this workflow run and commit.
+      # Both the authentication and the attestation depend on this: it lets
+      # GitHub mint the OIDC token npm accepts in place of a stored credential,
+      # and it is what binds the provenance to this workflow run and commit.
       id-token: write
     env:
       # `inputs` is empty on a push, so this resolves to the pushed tag there and
@@ -94,17 +103,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          # Sets up .npmrc so NODE_AUTH_TOKEN is used for this registry.
+          # Writes an .npmrc pointing at the public registry. No auth token is
+          # placed in it — the OIDC exchange at publish time supplies the
+          # credential, and it lives only for that request.
           registry-url: https://registry.npmjs.org
 
-      - name: Fail early if no npm token is configured
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Trusted publishing needs npm 11.5.1+; Node 22 still ships npm 10.x, so the
+      # CLI is upgraded explicitly rather than left to whatever the runner has.
+      # Checked rather than assumed: without it the failure surfaces much later,
+      # as an opaque auth error at the publish step.
+      - name: Install an npm new enough for OIDC
         run: |
-          if [ -z "${NODE_AUTH_TOKEN}" ]; then
-            echo "NPM_TOKEN secret is not set; nothing can be published." >&2
+          set -euo pipefail
+          npm install -g npm@latest
+          v=$(npm --version)
+          if [ "$(printf '%s\n11.5.1\n' "$v" | sort -V | head -1)" != "11.5.1" ]; then
+            echo "npm $v is too old for trusted publishing (need 11.5.1+)" >&2
             exit 1
           fi
+          echo "npm $v supports trusted publishing"
 
       - run: npm ci
 
@@ -160,12 +177,11 @@ jobs:
           fi
           echo "$name@$version is not on the registry yet"
 
-      # --provenance is the point of publishing from CI rather than a laptop: npm
-      # records a signed attestation binding this tarball to this workflow run,
-      # this repository and this commit, which anyone can check with
+      # No token and no --provenance flag: under trusted publishing npm
+      # authenticates from the OIDC identity token and generates the provenance
+      # attestation on its own. That attestation binds this tarball to this
+      # workflow run, repository and commit, and anyone can check it with
       # `npm audit signatures`. The signed tag says the source is the
       # maintainer's; provenance says the artifact really was built from it.
-      - name: Publish to npm with provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+      - name: Publish to npm via trusted publishing
+        run: npm publish --access public
