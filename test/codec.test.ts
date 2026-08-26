@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Reader, Writer } from "../src/bytes.js";
+import { DcrError } from "../src/errors.js";
 import { bytesToHex, hexToBytes, errorCode } from "./helpers.js";
 
 /**
@@ -128,6 +129,54 @@ describe("Writer varints and growth", () => {
       msg = (e as Error).message;
     }
     expect(msg).toBe("Writer.varInt: expected an integer, got object");
+  });
+
+  test("the number and bigint paths agree at every boundary", () => {
+    // varInt takes a number fast path that avoids allocating a BigInt per call.
+    // It is a second copy of the threshold ladder, so the two have to be held
+    // against each other: same bytes, same error code, same `who`, at every
+    // discriminant and on both sides of it.
+    const boundaries = [
+      0, 1, 0xfc, 0xfd, 0xfe, 0xff, 0xfffe, 0xffff, 0x10000, 0xfffffffe, 0xffffffff, 0x100000000,
+      0x1fffffffffffff, // 2^53 - 1, the last safe integer
+      2 ** 53, // and past it, where a number can no longer name every integer
+    ];
+    for (const v of boundaries) {
+      const asNumber = new Writer().varInt(v).finish();
+      const asBigInt = new Writer().varInt(BigInt(v)).finish();
+      expect(bytesToHex(asNumber), `varInt(${v}) vs varInt(${v}n)`).toBe(bytesToHex(asBigInt));
+    }
+    // Rejections have to match too, including which function reports them: a
+    // number above 2^64 is out of range for the *u64 field*, not for varInt, and
+    // saying otherwise would move the error to the wrong operation.
+    const tooBig = 2 ** 64;
+    for (const [label, v] of [
+      ["number", tooBig],
+      ["bigint", BigInt(tooBig)],
+    ] as const) {
+      let e: unknown;
+      try {
+        new Writer().varInt(v);
+      } catch (caught) {
+        e = caught;
+      }
+      expect((e as DcrError).code, `${label} too big`).toBe("out-of-range");
+      expect((e as DcrError).message, `${label} too big`).toMatch(/^Writer\.u64: /);
+    }
+    for (const [n, b] of [
+      [-1, -1n],
+      [-0xffffffff, -0xffffffffn],
+    ] as const) {
+      expect(errorCode(() => new Writer().varInt(n))).toBe(errorCode(() => new Writer().varInt(b)));
+    }
+    // -0 is a number the bigint path cannot express; it must still write 0x00.
+    expect(bytesToHex(new Writer().varInt(-0).finish())).toBe("00");
+
+    // And the whole thing round-trips through the reader, which is what any of
+    // it is for.
+    for (const v of boundaries.filter((x) => x <= Number.MAX_SAFE_INTEGER)) {
+      expect(new Reader(new Writer().varInt(v).finish()).varInt(), `read back ${v}`).toBe(v);
+    }
   });
 
   test("grows past the initial buffer with the contents intact", () => {
