@@ -6,14 +6,9 @@
  * keys, scalar/point arithmetic for BIP32 derivation).
  */
 import { err } from "./errors.js";
-import { isBytes } from "./bytes.js";
+import { isBytes, typeName } from "./bytes.js";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { ed25519 } from "@noble/curves/ed25519";
-
-/** Name a rejected argument in an error message, without interpolating its value. */
-function typeName(v: unknown): string {
-  return Object.prototype.toString.call(v).slice(8, -1).toLowerCase();
-}
 
 /** The secp256k1 group order. */
 export const CURVE_ORDER: bigint = secp256k1.CURVE.n;

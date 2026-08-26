@@ -94,6 +94,40 @@ describe("Writer varints and growth", () => {
       expect(errorCode(() => new Writer().varInt(v)), `varInt(${v})`).toBe("not-an-integer");
     }
     expect(bytesToHex(new Writer().varInt(-0).finish())).toBe("00");
+    // The `Number.isInteger` guard only sees numbers, so everything else went
+    // on to `BigInt()` and threw whatever the engine chose — a bare TypeError
+    // for null, a bare RangeError for an object coercing to NaN. `errorCode`
+    // rejects a non-DcrError outright, so none of these can pass on the old code.
+    const notNumeric: unknown[] = [
+      null,
+      undefined,
+      true,
+      "1",
+      "",
+      [],
+      [1],
+      {},
+      { valueOf: () => 1 },
+      { valueOf: () => NaN },
+      { valueOf: () => Infinity },
+      new Uint8Array(1),
+      Symbol("1"),
+    ];
+    for (const v of notNumeric) {
+      expect(errorCode(() => new Writer().varInt(v as number)), `varInt(${String(v)})`).toBe(
+        "not-an-integer",
+      );
+    }
+    // The value itself is never echoed — only its type — so a hostile `toString`
+    // cannot write into the message.
+    const hostile = { toString: () => "[31mINJECT" };
+    let msg = "";
+    try {
+      new Writer().varInt(hostile as unknown as number);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toBe("Writer.varInt: expected an integer, got object");
   });
 
   test("grows past the initial buffer with the contents intact", () => {

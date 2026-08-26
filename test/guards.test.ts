@@ -622,6 +622,10 @@ describe("typed errors", () => {
       () => signP2PKHInput(oneInputTx(), 0, subScript, new Uint8Array(32)),
       () => mnemonicToEntropy("not a mnemonic"),
       () => new Writer().varInt(1.5),
+      // A non-number, not just a non-integer: the guard beside it tests
+      // `typeof v === "number"` first, so this is the case that used to slip
+      // past it into `BigInt()` and out as a bare TypeError.
+      () => new Writer().varInt(null as unknown as number),
     ];
     for (const fn of thrown) {
       let caught: unknown;

@@ -54,6 +54,17 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
  * tag is `"[object Uint8Array]"` in every realm, and for a Node `Buffer`, which
  * is a `Uint8Array` subclass and must keep working.
  */
+/**
+ * Name a rejected argument in an error message, without interpolating its value.
+ *
+ * Lives here rather than in `keys.ts` because every foreign boundary in the
+ * library needs it, `isBytes` is its usual companion, and `bytes.ts` is the one
+ * module low enough in the import graph for all of them to reach.
+ */
+export function typeName(v: unknown): string {
+  return Object.prototype.toString.call(v).slice(8, -1).toLowerCase();
+}
+
 export function isBytes(v: unknown): v is Uint8Array {
   return Object.prototype.toString.call(v) === "[object Uint8Array]";
 }
@@ -144,6 +155,15 @@ export class Writer {
     // escape the typed-error contract every other path in this class honours.
     if (typeof v === "number" && !Number.isInteger(v)) {
       throw err("not-an-integer", "Writer.varInt", `expected an integer, got ${v}`);
+    }
+    // The check above only sees `number`, so anything else still reached the
+    // conversion and threw whatever the engine felt like: `null` and `{}` a bare
+    // `TypeError`, an object whose `valueOf` yields `NaN` a bare `RangeError` —
+    // the exact escape the comment above says this guard exists to prevent. The
+    // signature says `number | bigint`, but this is an exported class and the
+    // callers that matter here are untyped JS.
+    if (typeof v !== "number" && typeof v !== "bigint") {
+      throw err("not-an-integer", "Writer.varInt", `expected an integer, got ${typeName(v)}`);
     }
     const n = typeof v === "bigint" ? v : BigInt(v);
     if (n < 0n) throw err("out-of-range", "Writer.varInt", "value must not be negative");
