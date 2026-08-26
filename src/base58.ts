@@ -96,6 +96,12 @@ export function checkEncode(data: Uint8Array): string {
 /**
  * base58check-decode and verify the checksum, returning the payload without the
  * trailing 4 checksum bytes. Throws if the checksum does not match.
+ *
+ * Inherits {@link base58Decode}'s **quadratic** cost and its lack of a length
+ * cap, and the checksum does not change that: the whole string is decoded before
+ * there is anything to check. Cap untrusted input with {@link maxBase58Length}
+ * first, exactly as `decodeAddress`, `decodeWif` and `ExtendedKey.fromString`
+ * do before they call this — the bound is in each of those callers, not in here.
  */
 export function checkDecode(str: string): Uint8Array {
   const full = base58Decode(str);

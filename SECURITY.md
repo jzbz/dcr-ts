@@ -66,9 +66,22 @@ pass. That still means a large buffer costs proportionally large time and memory
 dcrd's own `maxTxInPerMessage` / `maxTxOutPerMessage` caps are not reproduced,
 and would not help if they were: they bound counts, not bytes, and a buffer at
 dcrd's 32 MiB wire maximum holds fewer minimal inputs than the cap allows. Cap
-the size of anything untrusted before parsing it. The base58 decoders are
-separately bounded, since they are quadratic — see `MAX_ADDRESS_LENGTH`,
-`MAX_WIF_LENGTH` and `MAX_EXTENDED_KEY_LENGTH`.
+the size of anything untrusted before parsing it.
+
+base58 decoding is quadratic, so the bound matters more there than anywhere
+else, and which functions carry it is worth stating precisely:
+
+- **Bounded for you.** `decodeAddress`, `isValidAddress`, `addressToScript`,
+  `decodeWif` and `ExtendedKey.fromString` each check a length before decoding —
+  `MAX_ADDRESS_LENGTH`, `MAX_WIF_LENGTH` and `MAX_EXTENDED_KEY_LENGTH`, which are
+  dcrd's own bounds. An address or key arriving from outside should reach one of
+  these.
+- **Deliberately not bounded.** `base58Decode` and `checkDecode` are exported as
+  general-purpose primitives and take no cap, because any cap on them would have
+  to assume a format they know nothing about. A 128 KB argument blocks the event
+  loop for several seconds. If you call either on input you did not construct,
+  cap it yourself first: `maxBase58Length(n)` gives the ceiling for an `n`-byte
+  payload, and it is what the bounded decoders above use.
 
 ### Out of scope
 
