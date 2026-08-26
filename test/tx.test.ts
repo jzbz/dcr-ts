@@ -5,6 +5,7 @@ import {
   NULL_BLOCK_INDEX,
   NULL_VALUE_IN,
   outPointFromTxid,
+  packVersion,
   Transaction,
   TxTree,
 } from "../src/tx.js";
@@ -487,6 +488,31 @@ describe("transaction version range", () => {
       expect(wordOf(tx.serialize()), `full v=${v}`).toBe(((0 << 16) | (v & 0xffff)) >>> 0);
       expect(wordOf(tx.serializePrefix()), `prefix v=${v}`).toBe(((1 << 16) | (v & 0xffff)) >>> 0);
       expect(wordOf(tx.serializeWitness()), `witness v=${v}`).toBe(((2 << 16) | (v & 0xffff)) >>> 0);
+    }
+  });
+
+  test("the serialization type is range-checked the same way the version is", () => {
+    // The high half had the treatment its own doc comment argues against: a type
+    // of 0x10000 shifted clean off the int32 and came back as 0 (Full), so
+    // packVersion(1, 0x10000) returned 1 — a well-formed word for a
+    // serialization the caller never asked for. Negative types corrupted the
+    // version half instead: packVersion(1, -1) returned 0xffff0001.
+    for (const t of [0x10000, 0x10001, 4, 255, 0x7fffffff]) {
+      expect(errorCode(() => packVersion(1, t)), `serType ${t}`).toBe("out-of-range");
+    }
+    for (const t of [-1, -65536]) {
+      expect(errorCode(() => packVersion(1, t)), `serType ${t}`).toBe("out-of-range");
+    }
+    for (const t of [NaN, 1.5, Infinity, -Infinity]) {
+      expect(errorCode(() => packVersion(1, t)), `serType ${t}`).toBe("not-an-integer");
+    }
+    // The four meaningful types still pack exactly as before: 0..2 are the
+    // TxSerializeType members and 3 is dcrd's SigHashSerializeWitness, which
+    // sighash.ts packs into the same field.
+    for (const t of [0, 1, 2, 3]) {
+      for (const v of [0, 1, 0xffff]) {
+        expect(packVersion(v, t), `v=${v} t=${t}`).toBe(((t << 16) | v) >>> 0);
+      }
     }
   });
 });

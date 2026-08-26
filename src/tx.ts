@@ -21,6 +21,15 @@ export enum TxSerializeType {
   OnlyWitness = 2,
 }
 
+/**
+ * Largest serialization type that fits the high half of the version word.
+ *
+ * `TxSerializeType` stops at 2, but `sighash.ts` packs dcrd's
+ * `SigHashSerializeWitness` (3) into the same field, so the wire-level bound is
+ * 3 even though only three values are transaction serialization types.
+ */
+const MAX_SERIALIZE_TYPE = 3;
+
 /** Output tree: regular spends vs. the stake tree. */
 export enum TxTree {
   Regular = 0,
@@ -97,6 +106,25 @@ export function packVersion(version: number, serType: number): number {
       Number.isInteger(version) ? "out-of-range" : "not-an-integer",
       "tx.version",
       `expected an integer in 0..2^16-1, got ${version}`,
+    );
+  }
+  // The same argument, for the other half of the word. `<<` coerces its left
+  // operand to int32, so an unchecked type wraps exactly the way an unchecked
+  // version would: a type of 65536 shifts clean off the top and silently
+  // becomes 0, i.e. Full, and a negative one sets the version bits as well.
+  // Both hand back a valid-looking word for a transaction the caller never
+  // described.
+  //
+  // The ceiling is 3 rather than `TxSerializeType.OnlyWitness` because the
+  // signature hash reuses this field with dcrd's own pseudo-types, where the
+  // witness half is 3 (`SigHashSerializeWitness`) — a value with no
+  // `TxSerializeType` member. Four bit patterns are meaningful; the rest are
+  // not.
+  if (!Number.isInteger(serType) || serType < 0 || serType > MAX_SERIALIZE_TYPE) {
+    throw err(
+      Number.isInteger(serType) ? "out-of-range" : "not-an-integer",
+      "tx.serializeType",
+      `expected an integer in 0..${MAX_SERIALIZE_TYPE}, got ${serType}`,
     );
   }
   return ((serType << 16) | version) >>> 0;
