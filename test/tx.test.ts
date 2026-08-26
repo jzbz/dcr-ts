@@ -154,6 +154,58 @@ describe("transaction wire format", () => {
     expect(parsed.inputs[0]!.blockHeight).toBe(123456);
     expect(parsed.outputs[0]!.value).toBe(60000000n);
   });
+
+  test("fromBytes rejects a structurally wrong serialization", () => {
+    // Each of these three guards could be deleted with the whole suite still
+    // green: the round-trip above only ever feeds fromBytes a well-formed
+    // transaction, so nothing exercised the rejection side at all.
+    const good = vectors.tx.serialized;
+
+    // 1. Only the full serialization can be parsed. The type lives in the high
+    // half of the version word, so a prefix-only or witness-only blob announces
+    // itself there — and parsing one as if it were full would read the wrong
+    // fields off the wrong offsets rather than fail cleanly.
+    for (const [name, serType] of [
+      ["NoWitness", 1],
+      ["OnlyWitness", 2],
+      ["undefined type 3", 3],
+    ] as const) {
+      const word = ((serType << 16) | 1) >>> 0;
+      const swapped =
+        [...new Uint8Array(4).map((_, i) => (word >>> (8 * i)) & 0xff)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("") + good.slice(8);
+      expect(errorCode(() => Transaction.fromBytes(hexToBytes(swapped))), name).toBe(
+        "invalid-argument",
+      );
+    }
+    // The full serialization is type 0, so the unmodified vector still parses —
+    // otherwise the three cases above would pass for the wrong reason.
+    expect(Transaction.fromBytes(hexToBytes(good)).inputs.length).toBe(1);
+
+    // 2. The witness must declare the same input count as the prefix. dcrd
+    // rejects the mismatch; without the check the shorter of the two wins and
+    // the transaction silently parses with inputs whose witness data belongs to
+    // a different input — or with a phantom input carrying prefix defaults.
+    const parsed = Transaction.fromBytes(hexToBytes(good));
+    const witCountOffset = parsed.serializePrefix().length;
+    expect(hexToBytes(good)[witCountOffset]).toBe(1); // precondition: the count is where we think
+    for (const wrong of [0, 2]) {
+      const b = hexToBytes(good);
+      b[witCountOffset] = wrong;
+      expect(errorCode(() => Transaction.fromBytes(b)), `witness count ${wrong}`).toBe("bad-length");
+    }
+
+    // 3. Nothing may follow the transaction. Trailing bytes mean the caller's
+    // buffer held something other than exactly this transaction, and accepting
+    // it would hand back a Transaction whose re-serialization is not the input.
+    for (const tail of ["00", "ffff", good.slice(0, 20)]) {
+      expect(
+        errorCode(() => Transaction.fromBytes(hexToBytes(good + tail))),
+        `trailing ${tail.length / 2}B`,
+      ).toBe("trailing-bytes");
+    }
+  });
 });
 
 // The multi-input/output transaction the generator built for exhaustive
