@@ -14,7 +14,7 @@
  * - pay-to-pubkey (secp256k1 ECDSA) — the `Dk…` full-pubkey address
  */
 import { err } from "./errors.js";
-import { base58Decode, checkDecode, checkEncode, maxBase58Length } from "./base58.js";
+import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
 import { hash160 } from "./hash.js";
 import type { Network } from "./networks.js";
 import { networks } from "./networks.js";
@@ -361,7 +361,3 @@ export function addressToScript(address: string, network: Network): Uint8Array {
   }
 }
 
-/** Low-level: base58-decode an address without checksum validation. */
-export function rawDecode(address: string): Uint8Array {
-  return base58Decode(address);
-}

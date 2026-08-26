@@ -53,7 +53,7 @@
 import { err } from "./errors.js";
 import { hmac } from "@noble/hashes/hmac";
 import { sha512 } from "@noble/hashes/sha512";
-import { base58Decode, checkDecode, checkEncode, maxBase58Length } from "./base58.js";
+import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
 import { copyOf } from "./bytes.js";
 import { hash160 } from "./hash.js";
 import {
@@ -504,7 +504,3 @@ function eq4(a: readonly number[], b: readonly number[]): boolean {
   return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 }
 
-/** Low-level: base58-decode an extended key string without checksum validation. */
-export function rawDecodeExtendedKey(str: string): Uint8Array {
-  return base58Decode(str);
-}
