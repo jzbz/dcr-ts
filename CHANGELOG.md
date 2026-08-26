@@ -207,6 +207,99 @@ branching on `hasErrorCode` could not classify the failure.
   dependency threw. Both predicates now also accept a `Symbol.for("dcr-ts.DcrError")`
   brand, which is the same value in every copy and every realm.
 
+### Fixed — found by review
+
+An automated review pass over the tree at `4cce672`, plus verification of what it
+reported. Two of its findings did not survive the check as written and are
+recorded here as they actually stand.
+
+- **`payToPubKeyAltScript` built Ed25519 outputs from keys that are not curve
+  points.** Length was its only validation, so 32 arbitrary bytes produced a
+  well-formed script that no key can ever satisfy — coins paid to it are gone.
+  Every sibling already checked: the same function's Schnorr arm calls
+  `assertCompressedPubKey`, and `pubKeyEd25519Address` calls
+  `isValidEd25519PublicKey`. Now pinned against all 78 dcrd-generated Ed25519
+  vectors, 30 of which are rejections. Neither review found this one; it sits at
+  the seam between `script.ts` and `keys.ts`, and the function had no direct test
+  of any kind.
+- **`packVersion` range-checked the version and not the serialization type.** The
+  half its own doc comment argues about was guarded; the other half took the
+  treatment the comment warns against. `<<` coerces to int32, so a type of
+  `0x10000` shifted off the top and silently became `0` (Full) and `-1` corrupted
+  the version bits. Only internal callers passing literals could reach it, so no
+  wire bytes were ever wrong — a trap for the next caller rather than a live
+  fault.
+- **`Writer.varInt` still leaked bare engine errors for non-numbers.** The guard
+  added earlier in this section tests `typeof v === "number"` first, so `null`
+  gave a bare `TypeError` and an object whose `valueOf` yields `NaN` a bare
+  `RangeError` — exactly what the comment beside it says the guard prevents.
+- **The remaining shape-validation gaps at foreign boundaries.** The section above
+  fixed four; the siblings were missed. `assertPubKey`, `assertCompressedPubKey`,
+  `pushData`, the three pay-to-hash builders, `Blake256.update` (and so
+  `blake256`/`hash256`/`hash160`), `Transaction.addInput`/`addOutput`, and the
+  string entry points `decodeAddress`/`decodeWif`/`ExtendedKey.fromString` all
+  read `.length` or an inner field before establishing there was one. The
+  predicates in the same set — `isValidEd25519PublicKey`, `isPayToPubKeyHash`,
+  `isPayToScriptHash`, `scriptParses`, `classifyScript` — now answer instead of
+  throwing, which is what a predicate is for.
+- **Error messages no longer repeat back whatever the caller supplied.** `${v}`
+  on a validation path calls the argument's own `toString`, so an object could
+  write newlines, terminal escape sequences or unbounded text into a
+  `DcrError.message`, and a string argument was echoed verbatim — including a
+  control character pasted into an address. Fifteen sites, not the one the
+  review named: `shown` renders primitives unchanged (so no message with a length
+  or an index in it moves), escapes and clips strings, and names anything else by
+  type without asking it. `dcrToAtoms`, `derivePath` and `tx.version` were the
+  unbounded ones. The three raw interpolations left are provably safe — a
+  `typeof`, a computed word count, and one inside a `typeof v === "number"`
+  branch.
+- **The exported base58 decoders are documented for what they are.** SECURITY.md
+  said "the base58 decoders are separately bounded", which is true of
+  `decodeAddress`, `decodeWif` and `ExtendedKey.fromString` and not of
+  `base58Decode` and `checkDecode` — both exported, both quadratic, both
+  deliberately uncapped, and a 128 KB argument still blocks the event loop for
+  several seconds. The review reported this as two *unreferenced* helpers
+  (`rawDecode`, `rawDecodeExtendedKey`) contradicting the sentence; those were
+  dead code and are deleted, but they were never reachable and were tree-shaken
+  out of the bundle anyway. The live counterexamples were the two exports beside
+  them.
+
+### Fixed — test coverage that was not there
+
+- **`decodeWif`'s checksum was unverified by any test.** Deleting the comparison
+  outright left all 138 tests green. The only negative WIF in the suite was
+  `"nonsense"`, which fails on length long before the checksum is reached, and
+  Decred's WIF checksum is a *single* BLAKE-256 — a different construction from
+  the double-hashed base58check the address tests cover, so it needed its own
+  case. Without it a one-character typo would silently import a different key.
+- **`signP2PKHInputs` was only ever compared against the single-input path under
+  the default hash type.** All six now, plus the uncompressed-key flag. The five
+  non-`All` types are exactly the ones that *ignore* the cached prefix, so that
+  half of the branch was the untested half.
+
+### Changed — performance
+
+- **`Writer.varInt` takes a number fast path.** It converted every argument
+  through `BigInt(v)` before comparing, which is a heap allocation on the
+  most-called method in the class — roughly two per input and per output of a
+  prefix, one per input of every witness half, so signing N inputs walks it
+  O(N²) times. Measured writing N counters: 34 ns -> 10 ns per call at N=250,
+  43 ns -> 23 ns at N=1000. End to end the gain is much smaller and the exponent
+  is unchanged; ECDSA still dominates signing. The bigint fallback is deliberately
+  retained rather than replaced with a bare assignment: dropping it looks
+  equivalent and is not, since relational comparison would then coerce `null` and
+  `varInt(null)` would write a `0x00` length prefix instead of throwing.
+
+### Changed — internal
+
+- **`signP2PKHInputs` calls the signature-script builders instead of
+  reimplementing them.** It carried its own copy of `rawTxInSignature` composed
+  with `signatureScript`, differing only in passing the cached prefix, which is
+  now an optional trailing parameter on both. Fourteen lines of consensus byte
+  assembly existed twice in one file, and "batched is byte-identical to
+  one-at-a-time" was a property a test had to keep checking rather than one the
+  code could not break.
+
 ### Documented — deliberate divergences from dcrd
 
 Byte formats are not the whole contract: two implementations can agree on every
