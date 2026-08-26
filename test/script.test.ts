@@ -6,6 +6,7 @@ import {
   isPayToScriptHash,
   MAX_SCRIPT_ELEMENT_SIZE,
   OP,
+  payToPubKeyAltScript,
   payToPubKeyHashAltScript,
   payToPubKeyHashScript,
   payToPubKeyScript,
@@ -87,6 +88,30 @@ describe("payment script builders", () => {
     offCurve[0] = 0x02;
     offCurve.set(hexToBytes("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"), 1);
     expect(errorCode(() => payToPubKeyScript(offCurve))).toBe("invalid-public-key");
+  });
+
+  test("bare pay-to-alt agrees with dcrd on which Ed25519 keys are usable", () => {
+    // The suite-2 arm goes through assertCompressedPubKey, so it has always
+    // refused off-curve keys; the Ed25519 arm checked length only, and a script
+    // built around 32 bytes that are not a curve point can never be spent.
+    // These are dcrd's own accept/reject verdicts, the same vectors
+    // pubKeyEd25519Address is held to.
+    for (const v of vectors.ed25519Keys) {
+      const key = hexToBytes(v.key);
+      if (v.valid) {
+        const script = payToPubKeyAltScript(key, 1);
+        expect(script.length, v.label).toBe(35);
+        expect(bytesToHex(script.subarray(1, 33)), v.label).toBe(v.key);
+      } else {
+        expect(errorCode(() => payToPubKeyAltScript(key, 1)), v.label).toBe("invalid-public-key");
+      }
+    }
+    // Y = 2 has no matching X for either sign bit — the case encoding.test.ts
+    // pins for addresses, restated here because this builder takes a raw key
+    // rather than an address that was already validated on decode.
+    const offCurve = new Uint8Array(32);
+    offCurve[0] = 2;
+    expect(errorCode(() => payToPubKeyAltScript(offCurve, 1))).toBe("invalid-public-key");
   });
 
   test("rejects a wrong-length hash", () => {
