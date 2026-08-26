@@ -62,14 +62,25 @@ jobs:
       # The tag is the authorisation to publish, so it is verified before
       # anything else runs. `git tag -v` fails on an unsigned tag, on a
       # lightweight tag (which carries no signature at all), and on a signature
-      # from a key that is not in the allowed-signers file — all three checked.
-      # Anyone can run the same two commands locally against the same committed
-      # file and get the same answer.
+      # from a key that is not in the allowed-signers list — all three checked.
+      #
+      # The list is read from the default branch, deliberately, rather than from
+      # the checked-out tag. Reading it from the tag would let a tag supply the
+      # policy that authorises it: push a tag carrying an allowed_signers naming
+      # your own key, sign the tag with that key, and it verifies itself. The
+      # signer policy has to live somewhere the tag cannot rewrite. It also means
+      # a tag made before this file existed still verifies, since nothing depends
+      # on what the tagged tree happens to contain.
       - name: Verify the tag is signed by an allowed signer
         run: |
           set -euo pipefail
           git fetch --force --tags
-          git config gpg.ssh.allowedSignersFile .github/allowed_signers
+          git fetch --force origin master
+          policy="${RUNNER_TEMP}/allowed_signers"
+          git show FETCH_HEAD:.github/allowed_signers > "$policy"
+          echo "Signer policy from master, $(wc -l < "$policy") key(s):"
+          cut -d' ' -f1 "$policy" | sed 's/^/  /'
+          git config gpg.ssh.allowedSignersFile "$policy"
           echo "Verifying ${TAG}:"
           git tag -v "${TAG}"
 
