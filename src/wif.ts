@@ -8,7 +8,7 @@
  */
 import { err } from "./errors.js";
 import { base58Decode, base58Encode, maxBase58Length } from "./base58.js";
-import { isBytes } from "./bytes.js";
+import { isBytes, typeName } from "./bytes.js";
 import { bytesToBigInt, ED25519_CURVE_ORDER } from "./keys.js";
 import { blake256 } from "./hash.js";
 import type { Network } from "./networks.js";
@@ -91,6 +91,9 @@ export const MAX_WIF_LENGTH = maxBase58Length(39);
 /** Decode and validate a WIF string. */
 export function decodeWif(wif: string): DecodedWif {
   // Bound before decoding; base58 decoding is quadratic. See maxBase58Length.
+  if (typeof wif !== "string") {
+    throw err("invalid-argument", "decodeWif", `WIF must be a string, got ${typeName(wif)}`);
+  }
   if (wif.length > MAX_WIF_LENGTH) {
     throw err(
       "input-too-long",

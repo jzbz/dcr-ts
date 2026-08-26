@@ -54,7 +54,7 @@ import { err } from "./errors.js";
 import { hmac } from "@noble/hashes/hmac";
 import { sha512 } from "@noble/hashes/sha512";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
-import { copyOf } from "./bytes.js";
+import { copyOf, typeName } from "./bytes.js";
 import { hash160 } from "./hash.js";
 import {
   isValidPrivateKey,
@@ -420,6 +420,13 @@ export class ExtendedKey {
     // Bound before decoding; base58 decoding is quadratic, so an unbounded string
     // burns CPU proportional to its length squared. dcrd caps identically
     // (hdkeychain.NewKeyFromString's maxKeyLen).
+    if (typeof str !== "string") {
+      throw err(
+        "invalid-argument",
+        "ExtendedKey.fromString",
+        `extended key must be a string, got ${typeName(str)}`,
+      );
+    }
     if (str.length > MAX_EXTENDED_KEY_LENGTH) {
       throw err(
         "input-too-long",

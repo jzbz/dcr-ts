@@ -25,7 +25,7 @@ import {
   payToPubKeyScript,
   payToScriptHashScript,
 } from "./script.js";
-import { copyOf } from "./bytes.js";
+import { copyOf, typeName } from "./bytes.js";
 import {
   assertCompressedPubKey,
   assertPubKey,
@@ -253,6 +253,9 @@ export function decodeAddress(address: string, network?: Network): DecodedAddres
   // check below happens after the decode. dcrd caps identically
   // (stdaddr.DecodeAddressV0's maxV0AddrLen): the largest version-0 address holds
   // a 33-byte payload plus a 2-byte prefix and a 4-byte checksum.
+  if (typeof address !== "string") {
+    throw err("invalid-argument", "decodeAddress", `address must be a string, got ${typeName(address)}`);
+  }
   if (address.length > MAX_ADDRESS_LENGTH) {
     throw err(
       "input-too-long",

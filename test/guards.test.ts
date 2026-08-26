@@ -14,7 +14,7 @@ import {
 import { wordlist as spanish } from "@scure/bip39/wordlists/spanish";
 import { mnemonicToSeedSync as scureMnemonicToSeedSync } from "@scure/bip39";
 import { networks } from "../src/networks.js";
-import { addressToScript, pubKeyHashAddress } from "../src/address.js";
+import { addressToScript, pubKeyAddress, pubKeyHashAddress } from "../src/address.js";
 import { DcrError, hasErrorCode, isDcrError } from "../src/errors.js";
 import {
   assertSignableSigHashType,
@@ -30,13 +30,26 @@ import {
   signP2PKHInputs,
   verifyHash,
 } from "../src/sign.js";
-import { payToPubKeyHashScript, scriptParses } from "../src/script.js";
 import {
+  classifyScript,
+  isPayToPubKeyHash,
+  isPayToScriptHash,
+  payToPubKeyHashAltScript,
+  payToPubKeyHashScript,
+  payToScriptHashScript,
+  pushData,
+  scriptParses,
+} from "../src/script.js";
+import {
+  assertCompressedPubKey,
+  assertPubKey,
   CURVE_ORDER,
+  isValidEd25519PublicKey,
   isValidPrivateKey,
   publicKeyFromPrivate,
   scalarToBytes,
 } from "../src/keys.js";
+import { blake256, hash160 } from "../src/hash.js";
 import { Transaction, TxTree } from "../src/tx.js";
 import { Writer } from "../src/bytes.js";
 import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
@@ -386,6 +399,84 @@ describe("length alone does not make something a byte array", () => {
       expect(errorCode(() => signHash(v as Uint8Array, priv)), `hash ${name}`).toBe(
         "invalid-argument",
       );
+    }
+  });
+
+  test("the script, hashing and transaction boundaries reject them too", () => {
+    // The same guard the key entry points already had, at the boundaries that
+    // were missed. `Array<number>` is the case that mattered most: it satisfies
+    // `.length === 20`, and `Uint8Array.prototype.set` coerces each element, so
+    // a 20-character *string* produced twenty zero bytes — a well-formed script
+    // paying to a hash nobody holds.
+    const wrong20: Array<[string, unknown]> = [
+      ["undefined", undefined],
+      ["null", null],
+      ["number", 42],
+      ["20-char string", "a".repeat(20)],
+      ["Array<number> of 20", Array.from({ length: 20 }, () => 1)],
+      ["Float64Array of 20", new Float64Array(20).fill(1)],
+    ];
+    for (const [name, v] of wrong20) {
+      for (const [who, fn] of [
+        ["payToPubKeyHashScript", () => payToPubKeyHashScript(v as Uint8Array)],
+        ["payToScriptHashScript", () => payToScriptHashScript(v as Uint8Array)],
+        ["payToPubKeyHashAltScript", () => payToPubKeyHashAltScript(v as Uint8Array, 1)],
+        ["pushData", () => pushData(v as Uint8Array)],
+        ["blake256", () => blake256(v as Uint8Array)],
+        ["hash160", () => hash160(v as Uint8Array)],
+        ["addOutput", () => new Transaction().addOutput(1n, v as Uint8Array)],
+      ] as const) {
+        expect(errorCode(fn), `${who}(${name})`).toBe("invalid-argument");
+      }
+    }
+
+    // Public keys, both validators.
+    for (const [name, v] of [
+      ["undefined", undefined],
+      ["null", null],
+      ["33-char string", "a".repeat(33)],
+      ["Array<number> of 33", Array.from({ length: 33 }, () => 2)],
+      ["{length:33}", { length: 33 }],
+    ] as const) {
+      expect(errorCode(() => assertCompressedPubKey(v as Uint8Array, "t")), `compressed ${name}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => assertPubKey(v as Uint8Array, "t")), `pubkey ${name}`)
+        .toBe("invalid-argument");
+      // And through a real entry point, not just the validator.
+      expect(errorCode(() => pubKeyAddress(v as Uint8Array, networks.mainnet)), `addr ${name}`)
+        .toBe("invalid-argument");
+    }
+
+    // Outpoints: the shape is read two levels deep, so both levels need it.
+    expect(errorCode(() => new Transaction().addInput(undefined as never))).toBe(
+      "invalid-argument",
+    );
+    expect(
+      errorCode(() => new Transaction().addInput({ hash: "x".repeat(32), index: 0, tree: 0 } as never)),
+    ).toBe("invalid-argument");
+
+    // The string entry points — the paste-an-address path, where a `null` from
+    // an unchecked form field is the likeliest input of all.
+    for (const [who, fn] of [
+      ["decodeAddress", () => decodeAddress(undefined as never, networks.mainnet)],
+      ["addressToScript", () => addressToScript(null as never, networks.mainnet)],
+      ["decodeWif", () => decodeWif(42 as never)],
+      ["ExtendedKey.fromString", () => ExtendedKey.fromString(undefined as never)],
+    ] as const) {
+      expect(errorCode(fn), who).toBe("invalid-argument");
+    }
+  });
+
+  test("the predicates answer instead of throwing", () => {
+    // A predicate that throws is a worse contract than one that says false, and
+    // these are the shapes a caller reaches for a predicate *with*.
+    for (const v of [undefined, null, 42, "aaaa", [1, 2, 3], { length: 25 }]) {
+      expect(isValidEd25519PublicKey(v as Uint8Array), `ed25519 ${String(v)}`).toBe(false);
+      expect(isPayToPubKeyHash(v as Uint8Array), `p2pkh ${String(v)}`).toBe(false);
+      expect(isPayToScriptHash(v as Uint8Array), `p2sh ${String(v)}`).toBe(false);
+      expect(scriptParses(v as Uint8Array), `parses ${String(v)}`).toBe(false);
+      expect(classifyScript(v as Uint8Array), `classify ${String(v)}`).toBeNull();
+      expect(isValidAddress(v as string), `isValidAddress ${String(v)}`).toBe(false);
     }
   });
 

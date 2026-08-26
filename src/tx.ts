@@ -12,7 +12,7 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { copyOf, Reader, Writer } from "./bytes.js";
+import { copyOf, isBytes, Reader, typeName, Writer } from "./bytes.js";
 
 /** Transaction serialization selectors (encoded in the version word). */
 export enum TxSerializeType {
@@ -150,6 +150,20 @@ export class Transaction {
     previousOutPoint: OutPoint,
     opts: Partial<Omit<TxInput, "previousOutPoint">> = {},
   ): this {
+    if (previousOutPoint === null || typeof previousOutPoint !== "object") {
+      throw err(
+        "invalid-argument",
+        "tx.addInput",
+        `outpoint must be an object, got ${typeName(previousOutPoint)}`,
+      );
+    }
+    if (!isBytes(previousOutPoint.hash)) {
+      throw err(
+        "invalid-argument",
+        "tx.addInput",
+        `outpoint hash must be a Uint8Array, got ${typeName(previousOutPoint.hash)}`,
+      );
+    }
     if (previousOutPoint.hash.length !== 32) {
       throw err(
         "bad-length",
@@ -189,6 +203,13 @@ export class Transaction {
 
   /** Add an output. The script is copied; see {@link addInput}. */
   addOutput(value: bigint, pkScript: Uint8Array, version = 0): this {
+    if (!isBytes(pkScript)) {
+      throw err(
+        "invalid-argument",
+        "tx.addOutput",
+        `pkScript must be a Uint8Array, got ${typeName(pkScript)}`,
+      );
+    }
     this.outputs.push({ value, version, pkScript: copyOf(pkScript, 0, pkScript.length) });
     return this;
   }

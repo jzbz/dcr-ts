@@ -11,6 +11,7 @@
  * Reference: "SHA-3 proposal BLAKE" (version 1.3), section 2.
  */
 import { err } from "./errors.js";
+import { isBytes, typeName } from "./bytes.js";
 
 // SHA-256 initialization vector (BLAKE-256 shares it).
 const IV = Uint32Array.of(
@@ -240,6 +241,13 @@ export class Blake256 {
 
   update(data: Uint8Array): this {
     if (this.finished) throw err("invalid-argument", "Blake256", "update after digest");
+    // The single choke point for `blake256`, `hash256` and `hash160`: guarding
+    // here types the failure for all three. Without it, `subarray` on a
+    // non-array throws a bare TypeError out of the hashing primitive every
+    // address and txid goes through.
+    if (!isBytes(data)) {
+      throw err("invalid-argument", "Blake256", `data must be a Uint8Array, got ${typeName(data)}`);
+    }
     let i = 0;
     const n = data.length;
     this.total += n;

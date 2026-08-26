@@ -92,7 +92,10 @@ export function isValidPublicKey(key: Uint8Array): boolean {
  * `@noble/curves` package already in use, so this adds no dependency.
  */
 export function isValidEd25519PublicKey(key: Uint8Array): boolean {
-  if (key.length !== 32) return false;
+  // A predicate that throws is worse than one that answers: `isBytes` first, so
+  // `isValidEd25519PublicKey(undefined)` is `false` rather than a bare TypeError
+  // out of a function whose whole job is to answer true or false.
+  if (!isBytes(key) || key.length !== 32) return false;
   try {
     // ZIP-215 decoding, because that is what dcrd does. Its `ParsePubKey` goes
     // through AGL's `edwards25519`, whose `FeFromBytes` masks off only the sign
@@ -121,6 +124,9 @@ export function isValidEd25519PublicKey(key: Uint8Array): boolean {
  * is well-formed and permanently unspendable, because no key hashes to it.
  */
 export function assertCompressedPubKey(key: Uint8Array, who: string): void {
+  if (!isBytes(key)) {
+    throw err("invalid-argument", who, `public key must be a Uint8Array, got ${typeName(key)}`);
+  }
   if (key.length !== 33) {
     throw err("invalid-public-key", who, `public key must be 33 compressed bytes, got ${key.length}`);
   }
@@ -147,6 +153,9 @@ export function assertCompressedPubKey(key: Uint8Array, who: string): void {
  * payload or a bare-P2PK script.
  */
 export function assertPubKey(key: Uint8Array, who: string): void {
+  if (!isBytes(key)) {
+    throw err("invalid-argument", who, `public key must be a Uint8Array, got ${typeName(key)}`);
+  }
   if (key.length !== 33 && key.length !== 65) {
     throw err(
       "invalid-public-key",

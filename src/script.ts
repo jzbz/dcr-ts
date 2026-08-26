@@ -6,7 +6,7 @@
  * wallet needs to build and recognise: P2PKH, P2SH and bare P2PK.
  */
 import { err } from "./errors.js";
-import { copyOf } from "./bytes.js";
+import { copyOf, isBytes, typeName } from "./bytes.js";
 import { assertCompressedPubKey, isValidEd25519PublicKey } from "./keys.js";
 
 // The opcodes referenced by this library. Decred's opcode table matches
@@ -48,6 +48,9 @@ export const MAX_SCRIPT_ELEMENT_SIZE = 2048;
  * where `OP_5` succeeds. A script built with a non-minimal push is unspendable.
  */
 export function pushData(data: Uint8Array): Uint8Array {
+  if (!isBytes(data)) {
+    throw err("invalid-argument", "pushData", `data must be a Uint8Array, got ${typeName(data)}`);
+  }
   const n = data.length;
   if (n > MAX_SCRIPT_ELEMENT_SIZE) {
     throw err(
@@ -101,6 +104,7 @@ export function pushData(data: Uint8Array): Uint8Array {
  * whether the opcodes are valid or the script would succeed.
  */
 export function scriptParses(script: Uint8Array): boolean {
+  if (!isBytes(script)) return false;
   let i = 0;
   while (i < script.length) {
     const op = script[i]!;
@@ -125,8 +129,24 @@ export function scriptParses(script: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * Reject a hash argument that is not a byte array at all.
+ *
+ * `length` alone cannot carry this: a 20-character string, a 20-element
+ * `Array<number>` and a `Float64Array` all satisfy `.length === 20`, and
+ * `Uint8Array.prototype.set` then coerces each element — a string yields twenty
+ * zero bytes, i.e. a burn script that looks perfectly well-formed. The same
+ * reasoning `isValidPrivateKey` records for keys.
+ */
+function assertHash160(hash160: Uint8Array, who: string): void {
+  if (!isBytes(hash160)) {
+    throw err("invalid-argument", who, `hash must be a Uint8Array, got ${typeName(hash160)}`);
+  }
+}
+
 /** Build a P2PKH script: `OP_DUP OP_HASH160 <20-byte hash> OP_EQUALVERIFY OP_CHECKSIG`. */
 export function payToPubKeyHashScript(hash160: Uint8Array): Uint8Array {
+  assertHash160(hash160, "payToPubKeyHash");
   if (hash160.length !== 20) throw err("bad-length", "payToPubKeyHash", `hash must be 20 bytes, got ${hash160.length}`);
   // Preallocate and `set` rather than spreading through a JS number array, which
   // measured several times slower. Scripts are built once per output, so this is
@@ -147,6 +167,7 @@ export function payToPubKeyHashScript(hash160: Uint8Array): Uint8Array {
  * <OP_1|OP_2> OP_CHECKSIGALT`. The signature type is pushed as a small integer.
  */
 export function payToPubKeyHashAltScript(hash160: Uint8Array, sigType: 1 | 2): Uint8Array {
+  assertHash160(hash160, "payToPubKeyHashAlt");
   if (hash160.length !== 20) throw err("bad-length", "payToPubKeyHashAlt", `hash must be 20 bytes, got ${hash160.length}`);
   if (sigType !== 1 && sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyHashAlt", `sigType must be 1 or 2, got ${sigType}`);
   const out = new Uint8Array(26);
@@ -162,6 +183,7 @@ export function payToPubKeyHashAltScript(hash160: Uint8Array, sigType: 1 | 2): U
 
 /** Build a P2SH script: `OP_HASH160 <20-byte hash> OP_EQUAL`. */
 export function payToScriptHashScript(hash160: Uint8Array): Uint8Array {
+  assertHash160(hash160, "payToScriptHash");
   if (hash160.length !== 20) throw err("bad-length", "payToScriptHash", `hash must be 20 bytes, got ${hash160.length}`);
   const out = new Uint8Array(23);
   out[0] = OP.HASH160;
@@ -235,6 +257,7 @@ export function payToPubKeyAltScript(pubKey: Uint8Array, sigType: 1 | 2): Uint8A
 /** True when `script` is a canonical version-0 P2PKH template. */
 export function isPayToPubKeyHash(script: Uint8Array): boolean {
   return (
+    isBytes(script) &&
     script.length === 25 &&
     script[0] === OP.DUP &&
     script[1] === OP.HASH160 &&
@@ -247,6 +270,7 @@ export function isPayToPubKeyHash(script: Uint8Array): boolean {
 /** True when `script` is a canonical version-0 P2SH template. */
 export function isPayToScriptHash(script: Uint8Array): boolean {
   return (
+    isBytes(script) &&
     script.length === 23 &&
     script[0] === OP.HASH160 &&
     script[1] === OP.DATA_20 &&
@@ -285,6 +309,7 @@ export type ScriptKind =
  * classify before.
  */
 export function classifyScript(script: Uint8Array): { kind: ScriptKind; hash: Uint8Array } | null {
+  if (!isBytes(script)) return null;
   if (isPayToPubKeyHash(script)) return { kind: "pubkeyhash-ecdsa", hash: copyOf(script, 3, 20) };
   if (isPayToScriptHash(script)) return { kind: "scripthash", hash: copyOf(script, 2, 20) };
   if (
