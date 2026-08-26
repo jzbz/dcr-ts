@@ -1,0 +1,171 @@
+name: Release
+
+# Publishing is authorised by a signed tag and nothing else. Whichever way this
+# workflow starts, it refuses to continue unless the tag it is building was
+# signed by a key listed in .github/allowed_signers. That keeps the human step
+# where it already is — the maintainer signs the tag by hand, with a key that
+# never touches CI — while the artifact itself is built and attested here rather
+# than on a laptop.
+#
+# The manual trigger exists because the push trigger alone cannot publish a tag
+# that already exists, and re-pushing a tag would mean deleting a published one.
+# It is not a weaker path: it takes a tag name and verifies that tag's signature
+# exactly as the push path does, so it can only ever publish something already
+# signed.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing signed tag to publish (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # For an extra gate, create a GitHub environment named `release` with
+    # required reviewers and uncomment the next line: the job then waits for a
+    # human to approve before it can reach the publish step. The signed tag is
+    # already a deliberate act, so this is belt-and-braces rather than required.
+    # environment: release
+    permissions:
+      contents: read
+      # Required for npm provenance: this is what lets npm mint a signed
+      # attestation tying the published tarball to this workflow run and commit.
+      id-token: write
+    env:
+      # `inputs` is empty on a push, so this resolves to the pushed tag there and
+      # to the supplied tag on a manual run.
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          # The tag object itself is needed to check its signature, and the
+          # default shallow fetch does not reliably bring it along.
+          fetch-depth: 0
+
+      # The tag is the authorisation to publish, so it is verified before
+      # anything else runs. `git tag -v` fails on an unsigned tag, on a
+      # lightweight tag (which carries no signature at all), and on a signature
+      # from a key that is not in the allowed-signers file — all three checked.
+      # Anyone can run the same two commands locally against the same committed
+      # file and get the same answer.
+      - name: Verify the tag is signed by an allowed signer
+        run: |
+          set -euo pipefail
+          git fetch --force --tags
+          git config gpg.ssh.allowedSignersFile .github/allowed_signers
+          echo "Verifying ${TAG}:"
+          git tag -v "${TAG}"
+
+      # A manual run could name a tag that is not the commit checked out, and a
+      # tag can in principle be moved. Pin both: what was verified must be what
+      # gets built.
+      - name: Verify the checkout is the tagged commit
+        run: |
+          set -euo pipefail
+          tagged=$(git rev-list -n1 "${TAG}")
+          head=$(git rev-parse HEAD)
+          if [ "$tagged" != "$head" ]; then
+            echo "HEAD ($head) is not the commit ${TAG} points at ($tagged)" >&2
+            exit 1
+          fi
+          echo "building ${TAG} at ${head}"
+
+      # A tag that disagrees with package.json would publish a version nobody
+      # can trace back to a tag. Cheap to check, impossible to notice later.
+      - name: Verify the tag matches the package version
+        run: |
+          set -euo pipefail
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "${TAG}" != "$pkg" ]; then
+            echo "tag ${TAG} does not match package.json ($pkg)" >&2
+            exit 1
+          fi
+          echo "tag and package.json agree on ${pkg}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          # Sets up .npmrc so NODE_AUTH_TOKEN is used for this registry.
+          registry-url: https://registry.npmjs.org
+
+      - name: Fail early if no npm token is configured
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "NPM_TOKEN secret is not set; nothing can be published." >&2
+            exit 1
+          fi
+
+      - run: npm ci
+
+      # CI already ran these on the commit, but a release is the one build where
+      # re-running them costs nothing worth saving.
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - name: Check the published entry points resolve
+        run: |
+          node -e 'import("./dist/index.js").then(m => {
+            const cjs = require("./dist/index.cjs");
+            const esm = Object.keys(m).sort(), req = Object.keys(cjs).sort();
+            if (esm.length === 0) throw new Error("ESM build exports nothing");
+            if (JSON.stringify(esm) !== JSON.stringify(req)) {
+              throw new Error("ESM and CJS export different symbols");
+            }
+            console.log(`both builds export ${esm.length} symbols`);
+          })'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: vectorgen/go.sum
+
+      # The library's central claim is byte-exactness with dcrd, and the fixture
+      # is the only thing backing it. Regenerating here means a release cannot
+      # ship against a fixture that was edited by hand or that dcrd has moved out
+      # from under.
+      - name: Regenerate dcrd vectors
+        working-directory: vectorgen
+        run: go run . > ../test/fixtures/dcrd-vectors.json
+      - name: Fail if the committed fixture has drifted
+        run: git diff --exit-code -- test/fixtures/dcrd-vectors.json
+
+      - name: Audit what consumers install
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Show what will be published
+        run: npm pack --dry-run
+
+      # Publishing the same version twice is an error rather than a no-op, so
+      # this turns a re-run into a clear message instead of a failed publish.
+      - name: Refuse to republish an existing version
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already published; nothing to do." >&2
+            exit 1
+          fi
+          echo "$name@$version is not on the registry yet"
+
+      # --provenance is the point of publishing from CI rather than a laptop: npm
+      # records a signed attestation binding this tarball to this workflow run,
+      # this repository and this commit, which anyone can check with
+      # `npm audit signatures`. The signed tag says the source is the
+      # maintainer's; provenance says the artifact really was built from it.
+      - name: Publish to npm with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
