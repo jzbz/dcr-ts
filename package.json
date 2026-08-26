@@ -7,7 +7,7 @@
   "author": "Jonathan Zeppettini <jz@jz.bz>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jzbz/dcr-ts"
+    "url": "git+https://github.com/jzbz/dcr-ts.git"
   },
   "keywords": [
     "decred",
