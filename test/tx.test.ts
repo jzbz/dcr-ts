@@ -11,9 +11,11 @@ import {
 } from "../src/tx.js";
 import { Reader } from "../src/bytes.js";
 import { calcSignatureHash, sigHashPrefixAll, SigHashType } from "../src/sighash.js";
+import { secp256k1 } from "@noble/curves/secp256k1";
 import {
   rawTxInSignature,
   signatureScript,
+  signHash,
   signP2PKHInput,
   signP2PKHInputs,
   verifyHash,
@@ -476,6 +478,65 @@ describe("signing", () => {
     const { tx, subScript } = buildFixtureTx();
     signP2PKHInput(tx, 0, subScript, priv);
     expect(bytesToHex(tx.inputs[0]!.signatureScript)).toBe(vectors.tx.sigScript);
+  });
+
+  test("verifyHash holds dcrd's strict-DER and low-S line", () => {
+    // These pin the *outcome* rather than any one guard. Three of the checks
+    // inside verifyHash are deliberately redundant with @noble — its DER parser
+    // and its `lowS: true` already reject everything below — so no mutation of
+    // an individual line can be caught. What must never regress is the answer,
+    // whichever layer produces it: dcrd's IsStrictSignatureEncoding is a
+    // consensus rule, and accepting a signature it rejects means building a
+    // transaction the network will not relay.
+    const { tx, subScript } = buildFixtureTx();
+    const h = calcSignatureHash(subScript, SigHashType.All, tx, 0);
+    const pub = publicKeyFromPrivate(priv);
+    const der = signHash(h, priv);
+    expect(verifyHash(h, der, pub), "the canonical signature verifies").toBe(true);
+
+    // Compact (64-byte r ‖ s) is the encoding that matters most: @noble's own
+    // verify falls back to it when DER parsing fails, so a co-signer or hardware
+    // device emitting compact signatures would pass local validation and then
+    // fail consensus. It must be refused here.
+    const compact = secp256k1.Signature.fromDER(der).toCompactRawBytes();
+    expect(compact.length).toBe(64);
+    expect(verifyHash(h, compact, pub), "compact encoding refused").toBe(false);
+
+    // Non-canonical DER, each malformation applied to a signature that is
+    // otherwise valid over this exact hash.
+    const trailing = new Uint8Array(der.length + 1);
+    trailing.set(der);
+    const longForm = Uint8Array.from([0x30, 0x81, der[1]!, ...der.subarray(2)]);
+    const shortSeq = Uint8Array.from(der);
+    shortSeq[1] = der[1]! - 1;
+    for (const [name, bad] of [
+      ["trailing byte", trailing],
+      ["long-form SEQUENCE length", longForm],
+      ["SEQUENCE length one short", shortSeq],
+      ["empty", new Uint8Array(0)],
+      ["truncated", der.subarray(0, der.length - 3)],
+    ] as const) {
+      expect(verifyHash(h, bad, pub), name).toBe(false);
+    }
+
+    // High-S. dcrd rejects S above the group half-order unconditionally
+    // (txscript's CheckSignatureEncoding, no flag gates it), and the negated S
+    // is an equally valid signature over the same message — which is exactly
+    // why it is a malleability vector and must not verify.
+    const parsed = secp256k1.Signature.fromDER(der);
+    expect(parsed.hasHighS(), "precondition: signHash emits low-S").toBe(false);
+    const highS = new secp256k1.Signature(parsed.r, secp256k1.CURVE.n - parsed.s);
+    expect(highS.hasHighS(), "precondition: the negation is high-S").toBe(true);
+    expect(verifyHash(h, highS.toDERRawBytes(), pub), "high-S refused").toBe(false);
+    // And it really is a signature over this message — normalising it back to
+    // low-S verifies, so the rejection is about the encoding rule, not validity.
+    expect(verifyHash(h, highS.normalizeS().toDERRawBytes(), pub), "normalised verifies").toBe(true);
+
+    // A valid signature over a different message, and a different key.
+    const other = calcSignatureHash(subScript, SigHashType.None, tx, 0);
+    expect(verifyHash(other, der, pub), "wrong message").toBe(false);
+    const otherPub = publicKeyFromPrivate(new Uint8Array(32).fill(9));
+    expect(verifyHash(h, der, otherPub), "wrong key").toBe(false);
   });
 });
 

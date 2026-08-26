@@ -78,11 +78,22 @@ export function verifyHash(
     // Require the *canonical* DER encoding, matching dcrd's
     // IsStrictSignatureEncoding: re-encoding a parsed signature is canonical, so
     // any padding or non-minimal length in the input shows up as a mismatch.
+    // Also deliberately redundant at `@noble` 1.9.7: its `fromDER` already
+    // rejects unnecessary leading zeros, long-form and indefinite lengths, and
+    // trailing bytes, so no input reaching here re-encodes differently — this
+    // comparison has no test that can kill it in isolation. It is kept as the
+    // backstop for exactly that dependency behaviour changing, since dcrd's
+    // `IsStrictSignatureEncoding` is a consensus rule and a loosened parser
+    // upstream would silently make this library accept signatures dcrd rejects.
     const canonical = sig.toDERRawBytes();
     if (canonical.length !== derSignature.length) return false;
     for (let i = 0; i < canonical.length; i++) {
       if (canonical[i] !== derSignature[i]) return false;
     }
+    // Same again: `{ lowS: true }` on the verify below enforces this too, so
+    // this line alone cannot be mutation-killed. Stated here so the rule is
+    // visible at the point the signature is inspected rather than buried in an
+    // options object, and so removing the option does not silently drop it.
     if (sig.hasHighS()) return false;
     // Verify from the unambiguous 64-byte form; passing bytes back in would let
     // noble re-guess the encoding.

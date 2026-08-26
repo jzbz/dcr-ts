@@ -165,6 +165,13 @@ export function assertPubKey(key: Uint8Array, who: string): void {
   }
   const prefix = key[0]!;
   const ok = key.length === 33 ? prefix === 0x02 || prefix === 0x03 : prefix === 0x04;
+  // Deliberately redundant, and kept: `isValidPublicKey` below rejects every
+  // wrong prefix on its own, because `@noble`'s point decoder checks the marker
+  // before the coordinates. Removing this changes no answer today — a mutation
+  // that deletes it leaves the suite green. It stays because it names the
+  // failure precisely ("prefix 0x04 is not valid for a 33-byte key") where the
+  // curve check can only say "not a point", and because the specific reason
+  // matters to a caller who mixed up the two serializations.
   if (!ok) {
     throw err(
       "invalid-public-key",
