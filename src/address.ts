@@ -105,6 +105,44 @@ for (const network of Object.values(networks)) {
   );
 }
 
+function eq2(a: readonly [number, number], b: readonly [number, number]): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+/**
+ * True when two `Network` values name the same network for address purposes.
+ *
+ * Compared field by field rather than with `===`, because a `Network` reaches
+ * this module from further away than the module that defines it. This package
+ * ships both an ESM and a CJS build and its own `exports` map hands `import` one
+ * and `require` the other, so a single process can hold two `mainnet` objects
+ * that agree in every byte and are not the same object; `structuredClone`, a
+ * worker or `postMessage` boundary, and a network round-tripped through a JSON
+ * config all do the same. {@link DcrError} is branded with a registry symbol for
+ * exactly this reason. Identity was the one place a `Network` still turned on
+ * the object rather than its contents, and the symptom was absurd: a perfectly
+ * good address rejected as `wrong-network`, reported as "for mainnet, not
+ * mainnet". Note that the encoders never had the problem — they read the prefix
+ * fields off whatever object they are handed — so the same pair of objects could
+ * encode an address that then failed to decode.
+ *
+ * The five address version prefixes are the comparison, rather than `net` or
+ * `name`, because they are what this module consumes: two networks that agree on
+ * them classify and encode every address identically, which is the only sense in
+ * which "the same network" means anything here. Identity is kept as the first
+ * test, so the ordinary case still costs one comparison.
+ */
+function sameNetwork(a: Network, b: Network): boolean {
+  return (
+    a === b ||
+    (eq2(a.pubKeyAddrId, b.pubKeyAddrId) &&
+      eq2(a.pubKeyHashAddrId, b.pubKeyHashAddrId) &&
+      eq2(a.pubKeyHashEdwardsAddrId, b.pubKeyHashEdwardsAddrId) &&
+      eq2(a.pubKeyHashSchnorrAddrId, b.pubKeyHashSchnorrAddrId) &&
+      eq2(a.scriptHashAddrId, b.scriptHashAddrId))
+  );
+}
+
 function encode(prefix: readonly [number, number], payload: Uint8Array): string {
   const data = new Uint8Array(2 + payload.length);
   data[0] = prefix[0];
@@ -272,6 +310,12 @@ export function addressFromScript(redeemScript: Uint8Array, network: Network): s
 /**
  * Decode and validate an address. When `network` is given the address must
  * belong to it; otherwise the network is inferred from the version prefix.
+ *
+ * "Given" means a `Network`: omit the argument to infer, but anything else
+ * supplied for it is rejected rather than treated as an omission. A network is
+ * matched by its version prefixes rather than by object identity, so a second
+ * copy of this package, a `structuredClone` or a config-file round trip all
+ * work. See {@link sameNetwork}.
  */
 export function decodeAddress(address: string, network?: Network): DecodedAddress {
   // Bound the input before decoding. base58 decoding is quadratic, so without
@@ -281,6 +325,17 @@ export function decodeAddress(address: string, network?: Network): DecodedAddres
   // a 33-byte payload plus a 2-byte prefix and a 4-byte checksum.
   if (typeof address !== "string") {
     throw err("invalid-argument", "decodeAddress", `address must be a string, got ${typeName(address)}`);
+  }
+  // Omitting the network means "infer it from the prefix". Passing something
+  // that is not a network does not: falling back to network-agnostic decoding
+  // for a `null` that a caller meant as a network is the failure `addressToScript`
+  // already refuses, and `network ?? null` is an ordinary way to arrive at one.
+  if (network !== undefined && (!network || typeof network.name !== "string")) {
+    throw err(
+      "invalid-argument",
+      "decodeAddress",
+      `network must be a Network, got ${typeName(network)} (pass mainnet, testnet3, simnet or regnet, or omit it)`,
+    );
   }
   if (address.length > MAX_ADDRESS_LENGTH) {
     throw err(
@@ -294,30 +349,24 @@ export function decodeAddress(address: string, network?: Network): DecodedAddres
   const prefix: [number, number] = [data[0]!, data[1]!];
   const payload = data.subarray(2);
 
-  const match = PREFIXES.find(
-    (e) =>
-      e.prefix[0] === prefix[0] &&
-      e.prefix[1] === prefix[1] &&
-      (!network || e.network === network),
-  );
+  // All twenty (network, kind) prefix pairs are distinct, so the pair identifies
+  // the entry on its own. Searching by prefix and then checking the network is
+  // what keeps the two failures below distinguishable — a UI needs to say
+  // different things about "this is not an address" and "this is an address for
+  // another network" — and it means the network is compared exactly once.
+  const match = PREFIXES.find((e) => e.prefix[0] === prefix[0] && e.prefix[1] === prefix[1]);
   if (!match) {
-    // Distinguish "this is not an address at all" from "this is a valid address
-    // for a different network", which a UI needs to say different things about,
-    // and which folding both into one lookup previously made impossible.
     const hex = `0x${prefix[0]!.toString(16).padStart(2, "0")}${prefix[1]!
       .toString(16)
       .padStart(2, "0")}`;
-    const onAnotherNetwork =
-      network && PREFIXES.find((e) => e.prefix[0] === prefix[0] && e.prefix[1] === prefix[1]);
-    if (onAnotherNetwork) {
-      throw err(
-        "wrong-network",
-        "decodeAddress",
-        `address is a ${onAnotherNetwork.kind} address for ${onAnotherNetwork.network.name}, ` +
-          `not ${network.name}`,
-      );
-    }
     throw err("unknown-prefix", "decodeAddress", `unknown address prefix ${hex}`);
+  }
+  if (network && !sameNetwork(match.network, network)) {
+    throw err(
+      "wrong-network",
+      "decodeAddress",
+      `address is a ${match.kind} address for ${match.network.name}, not ${network.name}`,
+    );
   }
 
   if (match.kind === "pubkey-ecdsa") {

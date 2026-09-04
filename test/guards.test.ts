@@ -1149,3 +1149,99 @@ describe("a wrong shape must not be allowed to answer", () => {
     expect(message.length).toBeLessThan(120);
   });
 });
+
+describe("a network is the same network when its bytes are", () => {
+  const hash = new Uint8Array(20).fill(0xab);
+  const addr = pubKeyHashAddress(hash, networks.mainnet);
+
+  test("a second copy of the module decodes what it encodes", async () => {
+    // The real case, not a stand-in: a dual ESM+CJS install hands `import` one
+    // bundle and `require` the other, so one process holds two `mainnet` objects
+    // that agree in every byte and are not the same object. A query string makes
+    // the loader instantiate the module again, which is the same shape.
+    const other: typeof import("../src/networks.js") = await import(
+      /* @vite-ignore */ "../src/networks.js" + "?copy=2"
+    );
+    expect(other.mainnet).not.toBe(networks.mainnet);
+    expect(JSON.stringify(other.mainnet)).toBe(JSON.stringify(networks.mainnet));
+
+    // The encoders always read the fields, so this half never broke...
+    expect(pubKeyHashAddress(hash, other.mainnet)).toBe(addr);
+    // ...while decoding compared the object, so it rejected its own output.
+    expect(decodeAddress(addr, other.mainnet).network.name).toBe("mainnet");
+    expect(isValidAddress(addr, other.mainnet)).toBe(true);
+    expect(bytesToHex(addressToScript(addr, other.mainnet))).toBe(
+      bytesToHex(addressToScript(addr, networks.mainnet)),
+    );
+  });
+
+  test("so does a structural clone, however it was made", () => {
+    for (const [name, clone] of [
+      ["spread", { ...networks.mainnet }],
+      ["JSON round trip", JSON.parse(JSON.stringify(networks.mainnet))],
+      ["structuredClone", structuredClone(networks.mainnet)],
+      ["renamed", { ...networks.mainnet, name: "my mainnet" }],
+    ] as Array<[string, typeof networks.mainnet]>) {
+      expect(decodeAddress(addr, clone).kind, name).toBe("pubkeyhash-ecdsa");
+      expect(isValidAddress(addr, clone), name).toBe(true);
+    }
+  });
+
+  test("a different network is still a different network", () => {
+    // The fix must not make every network match every other one.
+    expect(errorCode(() => decodeAddress(addr, networks.testnet3))).toBe("wrong-network");
+    expect(isValidAddress(addr, networks.testnet3)).toBe(false);
+    for (const net of Object.values(networks)) {
+      const its = pubKeyHashAddress(hash, net);
+      for (const other of Object.values(networks)) {
+        expect(isValidAddress(its, other), `${net.name} address as ${other.name}`).toBe(
+          net.name === other.name,
+        );
+      }
+    }
+    // A clone with one prefix altered is not mainnet, because that prefix is
+    // what "the same network" means to this module.
+    const altered = { ...networks.mainnet, pubKeyHashAddrId: [0x01, 0x02] as [number, number] };
+    expect(errorCode(() => decodeAddress(addr, altered))).toBe("wrong-network");
+  });
+
+  test("the wrong-network message can no longer contradict itself", () => {
+    // It used to read "address is a pubkeyhash-ecdsa address for mainnet, not
+    // mainnet", because the branch was reached by identity failing rather than
+    // by the networks actually differing.
+    let message = "";
+    try {
+      decodeAddress(addr, networks.testnet3);
+    } catch (e) {
+      message = (e as DcrError).message;
+    }
+    expect(message).toContain("for mainnet");
+    expect(message).toContain("not testnet3");
+  });
+
+  test("an unknown prefix is still told apart from a wrong network", () => {
+    const nonsense = checkEncode(new Uint8Array([0xff, 0xff, ...hash]));
+    expect(errorCode(() => decodeAddress(nonsense, networks.mainnet))).toBe("unknown-prefix");
+    expect(errorCode(() => decodeAddress(nonsense))).toBe("unknown-prefix");
+  });
+
+  test("omitting the network infers it; passing a non-network does not", () => {
+    expect(decodeAddress(addr).network.name).toBe("mainnet");
+    expect(decodeAddress(addr, undefined).network.name).toBe("mainnet");
+    // A supplied argument that is not a network used to fall through to
+    // network-agnostic decoding, which is the failure the parameter exists to
+    // stop — `addressToScript` already refused it, and now so does this.
+    for (const [name, v] of [
+      ["null", null],
+      ["number", 42],
+      ["string", "mainnet"],
+      ["empty object", {}],
+      ["array", []],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => decodeAddress(addr, v as never)), `decodeAddress ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(isValidAddress(addr, v as never), `isValidAddress ${name}`).toBe(false);
+    }
+  });
+});
