@@ -6,7 +6,7 @@
  * floating point would introduce around 21 million coins.
  */
 import { err } from "./errors.js";
-import { shown } from "./bytes.js";
+import { shown, typeName } from "./bytes.js";
 
 /** Atoms in one DCR. */
 export const ATOMS_PER_COIN = 100_000_000n;
@@ -19,6 +19,11 @@ export const COIN_DECIMALS = 8;
  * Accepts up to 8 fractional digits; more is an error.
  */
 export function dcrToAtoms(dcr: string): bigint {
+  // Proven before `.trim()` is reached, so a non-string reports the amount code
+  // the caller can branch on rather than a bare TypeError from the engine.
+  if (typeof dcr !== "string") {
+    throw err("invalid-amount", "dcrToAtoms", `amount must be a string, got ${typeName(dcr)}`);
+  }
   const s = dcr.trim();
   if (!/^-?\d+(\.\d+)?$/.test(s)) throw err("invalid-amount", "dcrToAtoms", `cannot parse ${shown(dcr)}`);
   const negative = s.startsWith("-");
@@ -36,6 +41,12 @@ export function dcrToAtoms(dcr: string): bigint {
  * Format atoms as a fixed 8-decimal DCR string (e.g. 150000000n → "1.50000000").
  */
 export function atomsToDcr(atoms: bigint): string {
+  // A relational comparison against a BigInt coerces its other operand instead of
+  // rejecting it, so without this a string or a boolean formats as some unrelated
+  // amount and a plain number throws a bare TypeError out of the division below.
+  if (typeof atoms !== "bigint") {
+    throw err("invalid-amount", "atomsToDcr", `atoms must be a bigint, got ${typeName(atoms)}`);
+  }
   const negative = atoms < 0n;
   const a = negative ? -atoms : atoms;
   const intPart = a / ATOMS_PER_COIN;

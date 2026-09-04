@@ -25,7 +25,7 @@ import {
   payToPubKeyScript,
   payToScriptHashScript,
 } from "./script.js";
-import { copyOf, typeName } from "./bytes.js";
+import { copyOf, isBytes, typeName } from "./bytes.js";
 import {
   assertCompressedPubKey,
   assertPubKey,
@@ -113,26 +113,52 @@ function encode(prefix: readonly [number, number], payload: Uint8Array): string 
   return checkEncode(data);
 }
 
+/**
+ * Throw unless `hash` is really a byte array, before its length is consulted.
+ *
+ * The same guard, for the same reason, as `assertHash160` on the script side:
+ * `length` alone cannot carry this, because `encode` below reaches
+ * `Uint8Array.prototype.set`, which coerces element by element rather than
+ * failing. A 20-character string, a 20-element `Array<number>` and a
+ * `Float64Array` all satisfy `.length === 20`, and what comes back is a
+ * well-formed, valid-checksum address for a hash nobody holds the preimage of.
+ *
+ * Worse here than for a script: a script is assembled inside a wallet, but an
+ * address is the string handed to a payer. The most realistic way in is not a
+ * bare string but a hash split into hex pairs and never parsed — `"0a"` coerces
+ * to 0 and `"10"` to decimal 10, so the result shares a prefix with the address
+ * the caller meant and differs in the middle.
+ */
+function assertHash20(hash: Uint8Array, who: string): void {
+  if (!isBytes(hash)) {
+    throw err("invalid-argument", who, `hash must be a Uint8Array, got ${typeName(hash)}`);
+  }
+}
+
 /** Encode a 20-byte pubkey hash as a P2PKH (secp256k1 ECDSA) address. */
 export function pubKeyHashAddress(hash: Uint8Array, network: Network): string {
+  assertHash20(hash, "pubKeyHashAddress");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashAddress", `hash must be 20 bytes, got ${hash.length}`);
   return encode(network.pubKeyHashAddrId, hash);
 }
 
 /** Encode a 20-byte script hash as a P2SH address. */
 export function scriptHashAddress(hash: Uint8Array, network: Network): string {
+  assertHash20(hash, "scriptHashAddress");
   if (hash.length !== 20) throw err("bad-length", "scriptHashAddress", `hash must be 20 bytes, got ${hash.length}`);
   return encode(network.scriptHashAddrId, hash);
 }
 
 /** Encode a 20-byte pubkey hash as a P2PKH (Ed25519) address. */
 export function pubKeyHashEd25519Address(hash: Uint8Array, network: Network): string {
+  assertHash20(hash, "pubKeyHashEd25519Address");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashEd25519Address", `hash must be 20 bytes, got ${hash.length}`);
   return encode(network.pubKeyHashEdwardsAddrId, hash);
 }
 
 /** Encode a 20-byte pubkey hash as a P2PKH (secp256k1 Schnorr) address. */
 export function pubKeyHashSchnorrAddress(hash: Uint8Array, network: Network): string {
+  assertHash20(hash, "pubKeyHashSchnorrAddress");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashSchnorrAddress", `hash must be 20 bytes, got ${hash.length}`);
   return encode(network.pubKeyHashSchnorrAddrId, hash);
 }

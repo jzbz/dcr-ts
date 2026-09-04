@@ -8,7 +8,7 @@
  */
 import { err } from "./errors.js";
 import { base58Decode, base58Encode, maxBase58Length } from "./base58.js";
-import { isBytes, typeName } from "./bytes.js";
+import { isBytes, shown, typeName } from "./bytes.js";
 import { bytesToBigInt, ED25519_CURVE_ORDER } from "./keys.js";
 import { blake256 } from "./hash.js";
 import type { Network } from "./networks.js";
@@ -69,7 +69,10 @@ export function encodeWif(
   // `NewWIF` rejects an unsupported scheme too. The integer guard is what catches
   // the last of those, since `SignatureType["Ed25519"]` is 1.
   if (!Number.isInteger(signatureType) || SignatureType[signatureType] === undefined) {
-    throw err("unsupported-signature-type", "encodeWif", `unknown signature type ${signatureType}`);
+    // `shown`, not `${}`: this is the one rejected-argument interpolation in the
+    // library that could reach a caller-chosen object, whose `toString` would
+    // then decide what the message says. See `shown` for why that matters.
+    throw err("unsupported-signature-type", "encodeWif", `unknown signature type ${shown(signatureType)}`);
   }
   assertWifScalar(privateKey, signatureType, "encodeWif");
   const payload = new Uint8Array(3 + 32);

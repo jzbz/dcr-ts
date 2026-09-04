@@ -12,7 +12,7 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { shown, Writer } from "./bytes.js";
+import { isBytes, shown, typeName, Writer } from "./bytes.js";
 import { scriptParses } from "./script.js";
 import { packVersion, type Transaction } from "./tx.js";
 
@@ -152,6 +152,16 @@ export function calcSignatureHash(
   const prefixIsInputIndependent = masked === SigHashType.All && !anyoneCanPay;
   let prefixHash: Uint8Array;
   if (cachedPrefix !== undefined && prefixIsInputIndependent) {
+    // Shape before length, because `prefixHash` goes on to be written with
+    // `Writer.bytes`, which coerces rather than fails. A 32-character string does
+    // not throw here: it commits the preimage to 32 zero bytes, so the prefix
+    // half stops distinguishing transactions at all and the caller gets a
+    // well-formed signature over a message that is not the one they hold. That is
+    // the silent form of the stale-cache hazard this parameter is documented
+    // against, so it is checked the same way.
+    if (!isBytes(cachedPrefix)) {
+      throw err("invalid-argument", "sighash", `cachedPrefix must be a Uint8Array, got ${typeName(cachedPrefix)}`);
+    }
     if (cachedPrefix.length !== 32) {
       throw err("bad-length", "sighash", `cachedPrefix must be 32 bytes, got ${cachedPrefix.length}`);
     }

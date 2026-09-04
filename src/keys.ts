@@ -75,6 +75,11 @@ export function publicKeyFromPrivate(privateKey: Uint8Array, compressed = true):
 
 /** True when `key` is a valid serialized secp256k1 point (compressed or not). */
 export function isValidPublicKey(key: Uint8Array): boolean {
+  // `isBytes` first, for the reason its two siblings in this file record:
+  // `@noble`'s `fromHex` also accepts a hex *string*, so without this the
+  // predicate answered `true` for a 66-character string — attesting to a key the
+  // caller does not hold as bytes — and `verifyHash` accepted the same string.
+  if (!isBytes(key)) return false;
   try {
     secp256k1.ProjectivePoint.fromHex(key);
     return true;

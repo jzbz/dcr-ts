@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ExtendedKey, hardened, MAX_EXTENDED_KEY_LENGTH } from "../src/hd.js";
 import { MAX_ADDRESS_LENGTH, decodeAddress, isValidAddress } from "../src/address.js";
 import { MAX_WIF_LENGTH, decodeWif, encodeWif, SignatureType } from "../src/wif.js";
-import { checkEncode, maxBase58Length } from "../src/base58.js";
+import { base58Encode, checkEncode, maxBase58Length } from "../src/base58.js";
 import {
   entropyToMnemonic,
   generateMnemonic,
@@ -14,13 +14,21 @@ import {
 import { wordlist as spanish } from "@scure/bip39/wordlists/spanish";
 import { mnemonicToSeedSync as scureMnemonicToSeedSync } from "@scure/bip39";
 import { networks } from "../src/networks.js";
-import { addressToScript, pubKeyAddress, pubKeyHashAddress } from "../src/address.js";
+import {
+  addressToScript,
+  pubKeyAddress,
+  pubKeyHashAddress,
+  pubKeyHashEd25519Address,
+  pubKeyHashSchnorrAddress,
+  scriptHashAddress,
+} from "../src/address.js";
 import { DcrError, hasErrorCode, isDcrError } from "../src/errors.js";
 import {
   assertSignableSigHashType,
   calcSignatureHash,
   isSignableSigHashType,
   SigHashType,
+  sigHashPrefixAll,
 } from "../src/sighash.js";
 import {
   rawTxInSignature,
@@ -46,13 +54,14 @@ import {
   CURVE_ORDER,
   isValidEd25519PublicKey,
   isValidPrivateKey,
+  isValidPublicKey,
   publicKeyFromPrivate,
   scalarToBytes,
 } from "../src/keys.js";
 import { blake256, hash160 } from "../src/hash.js";
 import { packVersion, Transaction, TxTree } from "../src/tx.js";
 import { copyOf, Writer } from "../src/bytes.js";
-import { dcrToAtoms } from "../src/amount.js";
+import { atomsToDcr, dcrToAtoms } from "../src/amount.js";
 import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
 const priv = hexToBytes(vectors.keys.privHex);
@@ -393,6 +402,14 @@ describe("length alone does not make something a byte array", () => {
     ];
     for (const [name, v] of wrong20) {
       for (const [who, fn] of [
+        // The four address encoders. They were left out of this table when the
+        // guard was added to their script-side siblings, and were the one hash
+        // boundary in the library that still minted a valid-checksum address
+        // from a coerced value.
+        ["pubKeyHashAddress", () => pubKeyHashAddress(v as Uint8Array, networks.mainnet)],
+        ["scriptHashAddress", () => scriptHashAddress(v as Uint8Array, networks.mainnet)],
+        ["pubKeyHashEd25519Address", () => pubKeyHashEd25519Address(v as Uint8Array, networks.mainnet)],
+        ["pubKeyHashSchnorrAddress", () => pubKeyHashSchnorrAddress(v as Uint8Array, networks.mainnet)],
         ["payToPubKeyHashScript", () => payToPubKeyHashScript(v as Uint8Array)],
         ["payToScriptHashScript", () => payToScriptHashScript(v as Uint8Array)],
         ["payToPubKeyHashAltScript", () => payToPubKeyHashAltScript(v as Uint8Array, 1)],
@@ -447,12 +464,24 @@ describe("length alone does not make something a byte array", () => {
     // these are the shapes a caller reaches for a predicate *with*.
     for (const v of [undefined, null, 42, "aaaa", [1, 2, 3], { length: 25 }]) {
       expect(isValidEd25519PublicKey(v as Uint8Array), `ed25519 ${String(v)}`).toBe(false);
+      expect(isValidPublicKey(v as Uint8Array), `pubkey ${String(v)}`).toBe(false);
       expect(isPayToPubKeyHash(v as Uint8Array), `p2pkh ${String(v)}`).toBe(false);
       expect(isPayToScriptHash(v as Uint8Array), `p2sh ${String(v)}`).toBe(false);
       expect(scriptParses(v as Uint8Array), `parses ${String(v)}`).toBe(false);
       expect(classifyScript(v as Uint8Array), `classify ${String(v)}`).toBeNull();
       expect(isValidAddress(v as string), `isValidAddress ${String(v)}`).toBe(false);
     }
+
+    // Those shapes are refused by `@noble` on their own, so they do not exercise
+    // isValidPublicKey's own guard. The value that does is a hex *string* of a
+    // real key, which `fromHex` accepts: the predicate attested to a key the
+    // caller was not holding as bytes, and `verifyHash` took the same string.
+    // Its two siblings in that file had the check; this one did not.
+    const realKey = publicKeyFromPrivate(priv);
+    expect(isValidPublicKey(realKey), "precondition: the bytes are a key").toBe(true);
+    expect(isValidPublicKey(bytesToHex(realKey) as unknown as Uint8Array), "hex string").toBe(
+      false,
+    );
   });
 
   test("a Buffer and a cross-realm Uint8Array still work", async () => {
@@ -861,5 +890,262 @@ describe("typed errors", () => {
     expect(isDcrError(foreign)).toBe(true);
     expect(hasErrorCode(foreign, "bad-checksum")).toBe(true);
     expect(hasErrorCode(foreign, "wrong-network")).toBe(false);
+  });
+});
+
+describe("a wrong shape must not be allowed to answer", () => {
+  // The boundaries below all had a length or a range test but no shape test, so
+  // the wrong shape was coerced instead of refused and the caller got a plausible
+  // answer rather than an error: a different master key, a signature over a
+  // different message, an output worth nothing. Each test names the value that
+  // was silently accepted; deleting the guard it covers brings that value back.
+
+  const wrongShapes: Array<[string, unknown]> = [
+    ["undefined", undefined],
+    ["null", null],
+    ["number", 42],
+    ["empty string", ""],
+    ["blank string", " "],
+    ["array", []],
+    ["boolean", true],
+    ["plain object", {}],
+  ];
+
+  test("fromSeed refuses a seed that is not bytes, however long it is", () => {
+    // The worst of these: a 64-character hex seed sits inside the 16..64 window,
+    // and @noble UTF-8-encodes a string before its own byte check runs, so this
+    // did not fail — it returned a complete, valid, signable master key derived
+    // from the ASCII text of the seed.
+    const seed = new Uint8Array(32).fill(3);
+    const asHex = bytesToHex(seed);
+    for (const [name, v] of [
+      ["hex string of a real seed", asHex],
+      ["32-char string", "a".repeat(32)],
+      ["Array<number> of 32", Array.from({ length: 32 }, () => 3)],
+      ["array-like of 32", { length: 32 }],
+      ["Int8Array of 32", new Int8Array(32).fill(3)],
+      ...wrongShapes,
+    ] as Array<[string, unknown]>) {
+      expect(
+        errorCode(() => ExtendedKey.fromSeed(v as Uint8Array, networks.mainnet)),
+        `fromSeed ${name}`,
+      ).toBe("invalid-argument");
+    }
+
+    // Not a vacuous guard: had the hex string been accepted it would have keyed a
+    // different wallet, which is exactly what makes silence here expensive.
+    const fromText = ExtendedKey.fromSeed(new TextEncoder().encode(asHex), networks.mainnet);
+    expect(fromText.toString()).not.toBe(
+      ExtendedKey.fromSeed(seed, networks.mainnet).toString(),
+    );
+  });
+
+  test("the other extended-key entries reject a wrong shape with a code", () => {
+    const key = masterKey();
+    const serialized = key.serialize();
+    for (const [name, v] of wrongShapes) {
+      expect(
+        errorCode(() => ExtendedKey.fromSerialized(v as Uint8Array)),
+        `fromSerialized ${name}`,
+      ).toBe("invalid-argument");
+      expect(errorCode(() => key.derivePath(v as string)), `derivePath ${name}`).toBe(
+        "invalid-path",
+      );
+      expect(
+        errorCode(() => key.derivePathBip32Std(v as string)),
+        `derivePathBip32Std ${name}`,
+      ).toBe("invalid-path");
+    }
+    // A 78-character string has the right length and was accepted by the length
+    // test that used to stand alone here.
+    expect(
+      errorCode(() => ExtendedKey.fromSerialized("a".repeat(serialized.length) as unknown as Uint8Array)),
+      "fromSerialized right-length string",
+    ).toBe("invalid-argument");
+  });
+
+  test("a cached prefix that is not 32 real bytes cannot sign", () => {
+    const tx = oneInputTx();
+    const good = sigHashPrefixAll(tx);
+    const truth = calcSignatureHash(subScript, SigHashType.All, tx, 0);
+
+    // The cache is honoured when it is right: the guard must not cost the fast
+    // path it protects.
+    expect(bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, 0, good))).toBe(
+      bytesToHex(truth),
+    );
+
+    // A 32-character string passed the length test and was written with
+    // Writer.bytes, which coerces — so the preimage committed to 32 zero bytes
+    // and stopped distinguishing transactions at all, while still returning a
+    // well-formed signature.
+    for (const [name, v] of [
+      ["32-char string", "a".repeat(32)],
+      ["Array<number> of 32", Array.from({ length: 32 }, () => 1)],
+      ["array-like of 32", { length: 32 }],
+      ["Float64Array of 32", new Float64Array(32).fill(1)],
+    ] as Array<[string, unknown]>) {
+      expect(
+        errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0, v as Uint8Array)),
+        `calcSignatureHash ${name}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => rawTxInSignature(tx, 0, subScript, SigHashType.All, priv, v as Uint8Array)),
+        `rawTxInSignature ${name}`,
+      ).toBe("invalid-argument");
+    }
+  });
+
+  test("an output value that is not a bigint is refused, not rounded to zero", () => {
+    // "" and " " and [] all coerce to 0n through the BigInt range comparison, so
+    // an output the caller meant to carry value serialized, hashed and signed as
+    // a zero-atom output and handed the whole input to the miner as fee. The
+    // plain number that looks like the likelier mistake already threw.
+    for (const [name, v] of [...wrongShapes, ["numeric string", "100000000"]] as Array<
+      [string, unknown]
+    >) {
+      expect(
+        errorCode(() => new Transaction().addOutput(v as bigint, subScript)),
+        `addOutput ${name}`,
+      ).toBe("invalid-argument");
+    }
+    // And the same value on the input side, which reaches the same writer.
+    for (const [name, v] of [...wrongShapes, ["numeric string", "100000000"]] as Array<
+      [string, unknown]
+    >) {
+      if (v === undefined) continue; // omitting valueIn is how the default is taken
+      expect(
+        errorCode(() =>
+          new Transaction().addInput(
+            { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
+            { valueIn: v as bigint },
+          ),
+        ),
+        `addInput valueIn ${name}`,
+      ).toBe("invalid-argument");
+    }
+    expect(
+      errorCode(() =>
+        new Transaction().addInput(
+          { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
+          { signatureScript: "a".repeat(25) as unknown as Uint8Array },
+        ),
+      ),
+      "addInput signatureScript",
+    ).toBe("invalid-argument");
+    // An empty string is falsy, so it skipped `copyOf` altogether and silently
+    // produced an empty signature script rather than reporting the wrong type.
+    expect(
+      errorCode(() =>
+        new Transaction().addInput(
+          { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
+          { signatureScript: "" as unknown as Uint8Array },
+        ),
+      ),
+      "addInput signatureScript empty string",
+    ).toBe("invalid-argument");
+  });
+
+  test("the writer and its helpers refuse what they would otherwise coerce", () => {
+    for (const [name, v] of [...wrongShapes, ["numeric string", "1"]] as Array<[string, unknown]>) {
+      expect(errorCode(() => new Writer().u64(v as bigint)), `u64 ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => new Writer().i64(v as bigint)), `i64 ${name}`).toBe(
+        "invalid-argument",
+      );
+    }
+    for (const [name, v] of [
+      ["4-char string", "abcd"],
+      ["Array<number> of 4", [1, 2, 3, 4]],
+      ["array-like of 4", { length: 4 }],
+      ...wrongShapes,
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => new Writer().bytes(v as Uint8Array)), `bytes ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => copyOf(v as Uint8Array, 0, 4)), `copyOf ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => base58Encode(v as Uint8Array)), `base58Encode ${name}`).toBe(
+        "invalid-argument",
+      );
+    }
+    // A digit string was the dangerous one for base58Encode: it did not throw, it
+    // encoded, producing a plausible string for bytes nobody held.
+    expect(errorCode(() => base58Encode("1234" as unknown as Uint8Array)), "digits").toBe(
+      "invalid-argument",
+    );
+  });
+
+  test("amounts report an amount fault rather than a bare engine error", () => {
+    for (const [name, v] of wrongShapes) {
+      if (typeof v !== "string") {
+        expect(errorCode(() => dcrToAtoms(v as string)), `dcrToAtoms ${name}`).toBe(
+          "invalid-amount",
+        );
+      }
+      if (typeof v !== "bigint") {
+        expect(errorCode(() => atomsToDcr(v as bigint)), `atomsToDcr ${name}`).toBe(
+          "invalid-amount",
+        );
+      }
+    }
+    // Still parses and formats what it always did.
+    expect(dcrToAtoms(" 1.5 ")).toBe(150000000n);
+    expect(atomsToDcr(150000000n)).toBe("1.50000000");
+  });
+
+  test("a passphrase is a string, or it is a fault — never String(v)", () => {
+    // @scure's salt is "mnemonic" + passphrase, a concatenation that stringifies
+    // whatever it is handed, so null silently meant the passphrase "null" and
+    // mnemonicToMasterKey silently returned a different wallet. `?? null` is
+    // ordinary JavaScript and a NULL database column is the ordinary way there.
+    const phrase = generateMnemonic(128);
+    for (const [name, v] of wrongShapes) {
+      if (typeof v === "string") continue; // "" and " " are passphrases, and stay ones
+      if (v === undefined) continue; // omitting it is how the default is taken
+      expect(errorCode(() => mnemonicToSeed(phrase, v as string)), `seed ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => mnemonicToMasterKey(phrase, networks.mainnet, v as string)),
+        `masterKey ${name}`,
+      ).toBe("invalid-argument");
+    }
+    // Not vacuous: the string form these coerced to keys a different wallet.
+    expect(bytesToHex(mnemonicToSeed(phrase, "null"))).not.toBe(
+      bytesToHex(mnemonicToSeed(phrase)),
+    );
+  });
+
+  test("validateMnemonic answers, but not about a wordlist it cannot use", () => {
+    // The phrase is the subject of the predicate, so a non-string is `false` —
+    // the same contract mnemonicToMasterKey already documents relying on. The
+    // wordlist is the caller's configuration, so it throws, as it does at every
+    // other entry in the module.
+    for (const [, v] of wrongShapes) {
+      if (typeof v === "string") continue;
+      expect(validateMnemonic(v as string), `validateMnemonic ${String(v)}`).toBe(false);
+    }
+    expect(errorCode(() => validateMnemonic("x", ["a", "b"])), "short wordlist").toBe(
+      "invalid-argument",
+    );
+    expect(validateMnemonic(generateMnemonic(128))).toBe(true);
+  });
+
+  test("encodeWif names a rejected signature type without quoting it", () => {
+    // The one ${} interpolation left in the library that a caller-chosen object
+    // could reach, and so the one place an argument could write the message.
+    const hostile = { toString: () => "\n[ALERT] " + "A".repeat(500) };
+    let message = "";
+    try {
+      encodeWif(priv, networks.mainnet, hostile as unknown as SignatureType);
+    } catch (e) {
+      message = (e as DcrError).message;
+    }
+    expect(message).not.toContain("ALERT");
+    expect(message).not.toContain("\n");
+    expect(message.length).toBeLessThan(120);
   });
 });

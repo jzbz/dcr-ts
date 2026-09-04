@@ -11,7 +11,7 @@
  * check does. Import the list you need from `@scure/bip39/wordlists/…`.
  */
 import { err } from "./errors.js";
-import { shown } from "./bytes.js";
+import { shown, typeName } from "./bytes.js";
 import {
   entropyToMnemonic as scureEntropyToMnemonic,
   generateMnemonic as scureGenerateMnemonic,
@@ -47,6 +47,18 @@ function assertMnemonicString(mnemonic: string, who: string): void {
 }
 
 /**
+ * Throw unless `passphrase` is a string.
+ *
+ * The BIP39 salt is a concatenation, so every non-string reaches the KDF as its
+ * `String(v)` form instead of failing. See {@link mnemonicToSeed}.
+ */
+function assertPassphrase(passphrase: string, who: string): void {
+  if (typeof passphrase !== "string") {
+    throw err("invalid-argument", who, `passphrase must be a string, got ${typeName(passphrase)}`);
+  }
+}
+
+/**
  * Throw unless `wordlist` holds the 2048 words BIP39 requires.
  *
  * `Wordlist` is `readonly string[]`, so a list of the wrong size type-checks
@@ -74,8 +86,24 @@ export function generateMnemonic(strength = 128, wordlist: Wordlist = english): 
   return scureGenerateMnemonic(wordlist as string[], strength);
 }
 
-/** Validate a mnemonic's checksum and wordlist membership. */
+/**
+ * Validate a mnemonic's checksum and wordlist membership.
+ *
+ * Answers `false` for a non-string rather than throwing, which is what a
+ * predicate is for and what {@link mnemonicToMasterKey} already relies on. The
+ * check is written out here so that answer is a decision rather than an
+ * accident: `@scure` reaches the same `false` by catching its own `TypeError`
+ * out of `nfkd`, which would stop being true if it ever reordered those checks.
+ *
+ * The wordlist is the exception, and throws as it does at every other entry in
+ * this module. It is the caller's configuration rather than the subject being
+ * predicated, so answering `false` for a malformed one would report a bad phrase
+ * for what is a bad argument — the confusion `assertMnemonicString` exists to
+ * avoid on the other parameter.
+ */
 export function validateMnemonic(mnemonic: string, wordlist: Wordlist = english): boolean {
+  assertWordlist(wordlist, "validateMnemonic");
+  if (typeof mnemonic !== "string") return false;
   return scureValidateMnemonic(mnemonic, wordlist as string[]);
 }
 
@@ -121,17 +149,25 @@ export function entropyToMnemonic(entropy: Uint8Array, wordlist: Wordlist = engl
  * checksum verified first. The word count *is* enforced: BIP39 is defined only
  * for 12, 15, 18, 21 or 24 words.
  *
- * Both failures are checked here rather than caught from `@scure`, and the two
- * checks are exhaustive: `mnemonicToSeedSync` reaches the caller's input only
- * through `nfkd`, which rejects a non-string, and `normalize`, which rejects a
- * word count outside the five. Its salt is `"mnemonic" + passphrase`, a
- * concatenation that always yields a string, and its PBKDF2 parameters are
- * constants — so nothing else in it can throw. Catching instead would report
- * `invalid-mnemonic` for a future `@scure` failure that has nothing to do with
- * the mnemonic, which is the one direction that wastes the most debugging time.
+ * Both mnemonic failures are checked here rather than caught from `@scure`, and
+ * the two checks are exhaustive for that argument: `mnemonicToSeedSync` reaches
+ * it only through `nfkd`, which rejects a non-string, and `normalize`, which
+ * rejects a word count outside the five. Its PBKDF2 parameters are constants, so
+ * nothing else in it can throw. Catching instead would report `invalid-mnemonic`
+ * for a future `@scure` failure that has nothing to do with the mnemonic, which
+ * is the one direction that wastes the most debugging time.
+ *
+ * The passphrase is checked here for the opposite reason: `@scure` never rejects
+ * it. Its salt is `"mnemonic" + passphrase`, a concatenation that stringifies
+ * whatever it is given, so `null` silently meant the passphrase `"null"` — and
+ * through {@link mnemonicToMasterKey}, a different wallet with nothing raised.
+ * `passphrase ?? null` is ordinary JavaScript, and a database column that is
+ * NULL for "no passphrase" is the ordinary way to arrive at it. Only literal
+ * `undefined` reaches the default.
  */
 export function mnemonicToSeed(mnemonic: string, passphrase = ""): Uint8Array {
   assertMnemonicString(mnemonic, "mnemonicToSeed");
+  assertPassphrase(passphrase, "mnemonicToSeed");
   // NFKD before counting, and split on a single space, because that is what
   // `@scure` does: normalization can *create* a word boundary, since it maps a
   // no-break space to a plain one.
@@ -169,6 +205,7 @@ export function mnemonicToMasterKey(
   // `validateMnemonic` answers `false` for a non-string rather than throwing, so
   // without this the message below would blame the checksum for a type error.
   assertMnemonicString(mnemonic, "mnemonicToMasterKey");
+  assertPassphrase(passphrase, "mnemonicToMasterKey");
   assertWordlist(wordlist, "mnemonicToMasterKey");
   if (!validateMnemonic(mnemonic, wordlist)) {
     throw err(

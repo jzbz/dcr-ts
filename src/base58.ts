@@ -9,7 +9,7 @@
  */
 import { err } from "./errors.js";
 import { hash256 } from "./hash.js";
-import { shown } from "./bytes.js";
+import { isBytes, shown, typeName } from "./bytes.js";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BASE = 58n;
@@ -22,6 +22,12 @@ for (let i = 0; i < ALPHABET.length; i++) {
 
 /** Encode raw bytes as base58 (no checksum). */
 export function base58Encode(bytes: Uint8Array): string {
+  // `BigInt(b)` below throws a bare SyntaxError for a non-numeric character and,
+  // worse, succeeds for a numeric one — so a digit string encoded happily into a
+  // plausible base58 string for bytes the caller never held.
+  if (!isBytes(bytes)) {
+    throw err("invalid-argument", "base58Encode", `input must be a Uint8Array, got ${typeName(bytes)}`);
+  }
   // Preserve leading zero bytes as leading '1's.
   let zeros = 0;
   while (zeros < bytes.length && bytes[zeros] === 0) zeros++;

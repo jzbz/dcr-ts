@@ -18,6 +18,12 @@ import { err } from "./errors.js";
  * an already-parsed transaction or key.
  */
 export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
+  // `src` proven before its `.length` is read, for the same reason `off` and `n`
+  // are validated below: this is exported, and `subarray` on a wrong shape is
+  // either a bare TypeError or, for an array-like, silently the wrong bytes.
+  if (!isBytes(src)) {
+    throw err("invalid-argument", "copyOf", `source must be a Uint8Array, got ${typeName(src)}`);
+  }
   // Validated because this is exported: `subarray` clamps, so an out-of-range
   // read would silently return a short-then-zero-padded buffer rather than fail,
   // and a negative offset would read from the wrong place.
@@ -170,6 +176,11 @@ export class Writer {
   // steps. Every input amount and output value in a transaction crosses one of
   // these, and the loop version measured ~33x slower on the primitive.
   u64(v: bigint): this {
+    // The range test below is a BigInt comparison, which coerces its other
+    // operand instead of rejecting it, so a string or a boolean passes it and
+    // `setBigUint64` then writes whatever `ToBigInt` made of it. `typeof` is a
+    // tag read, so this costs nothing measurable on the amount path above.
+    if (typeof v !== "bigint") throw err("invalid-argument", "Writer.u64", `value must be a bigint, got ${typeName(v)}`);
     if (v < 0n || v > 0xffffffffffffffffn) throw err("out-of-range", "Writer.u64", "value must fit in an unsigned 64-bit integer");
     this.ensure(8);
     this.view.setBigUint64(this.len, v, true);
@@ -179,6 +190,8 @@ export class Writer {
 
   /** Signed 64-bit little-endian (two's complement). Used for atom amounts. */
   i64(v: bigint): this {
+    // See `u64`: the bounds test coerces rather than rejects.
+    if (typeof v !== "bigint") throw err("invalid-argument", "Writer.i64", `value must be a bigint, got ${typeName(v)}`);
     if (v < -(1n << 63n) || v >= 1n << 63n) throw err("out-of-range", "Writer.i64", "value must fit in a signed 64-bit integer");
     this.ensure(8);
     this.view.setBigInt64(this.len, v, true);
@@ -187,6 +200,9 @@ export class Writer {
   }
 
   bytes(b: Uint8Array): this {
+    // `set` coerces element by element, so an array-like of the right length
+    // writes zeros — changing a txid or a sighash with nothing raised anywhere.
+    if (!isBytes(b)) throw err("invalid-argument", "Writer.bytes", `value must be a Uint8Array, got ${typeName(b)}`);
     this.ensure(b.length);
     this.buf.set(b, this.len);
     this.len += b.length;

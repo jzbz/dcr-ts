@@ -184,6 +184,23 @@ export class Transaction {
           `got ${shown(previousOutPoint.tree)}`,
       );
     }
+    // `valueIn` reaches `Writer.i64`, whose range test is a BigInt comparison and
+    // so coerces its other operand instead of rejecting it. Checked at the
+    // construction path too, where the caller still has the value in hand.
+    if (opts.valueIn !== undefined && typeof opts.valueIn !== "bigint") {
+      throw err(
+        "invalid-argument",
+        "tx.addInput",
+        `valueIn must be a bigint, got ${typeName(opts.valueIn)}`,
+      );
+    }
+    if (opts.signatureScript !== undefined && !isBytes(opts.signatureScript)) {
+      throw err(
+        "invalid-argument",
+        "tx.addInput",
+        `signatureScript must be a Uint8Array, got ${typeName(opts.signatureScript)}`,
+      );
+    }
     this.inputs.push({
       previousOutPoint: {
         hash: copyOf(previousOutPoint.hash, 0, 32),
@@ -203,6 +220,20 @@ export class Transaction {
 
   /** Add an output. The script is copied; see {@link addInput}. */
   addOutput(value: bigint, pkScript: Uint8Array, version = 0): this {
+    // The value is checked as well as the script, because it ends up in
+    // `Writer.i64`, whose bounds test is `v < -(1n << 63n) || v >= 1n << 63n` — a
+    // BigInt relational comparison, which coerces the other operand rather than
+    // refusing it. `""`, `" "` and `[]` all coerce to 0n, so an output the caller
+    // asked to carry a value serialized, hashed and signed as a zero-atom output
+    // and sent the whole input value to the miner as fee. The plain `number` that
+    // looks like the riskier mistake is the one case that already threw.
+    if (typeof value !== "bigint") {
+      throw err(
+        "invalid-argument",
+        "tx.addOutput",
+        `value must be a bigint, got ${typeName(value)}`,
+      );
+    }
     if (!isBytes(pkScript)) {
       throw err(
         "invalid-argument",

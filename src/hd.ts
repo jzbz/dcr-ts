@@ -54,7 +54,7 @@ import { err } from "./errors.js";
 import { hmac } from "@noble/hashes/hmac";
 import { sha512 } from "@noble/hashes/sha512";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
-import { copyOf, shown, typeName } from "./bytes.js";
+import { copyOf, isBytes, shown, typeName } from "./bytes.js";
 import { hash160 } from "./hash.js";
 import {
   isValidPrivateKey,
@@ -148,6 +148,17 @@ export class ExtendedKey {
 
   /** Derive a master key from a BIP32 seed (16–64 bytes). */
   static fromSeed(seed: Uint8Array, network: Network): ExtendedKey {
+    // `isBytes` before the length window, and this is the entry where it matters
+    // most in the whole library. `@noble`'s `toBytes` UTF-8-encodes a string
+    // *before* its own `abytes` guard runs, so a hex seed passed as text does not
+    // fail — it becomes the seed material, and `fromSeed` returns a complete,
+    // valid, signable master key for a wallet nobody meant to create. A 64-
+    // character hex string is the likeliest wrong value here and lands squarely
+    // inside 16..64. Every other wrong shape (Array, array-like, Int8Array) does
+    // reach `abytes` and throws, but as a bare Error, outside the typed contract.
+    if (!isBytes(seed)) {
+      throw err("invalid-argument", "ExtendedKey.fromSeed", `seed must be a Uint8Array, got ${typeName(seed)}`);
+    }
     if (seed.length < 16 || seed.length > 64) {
       throw err("out-of-range", "ExtendedKey.fromSeed", `seed must be 16..64 bytes, got ${seed.length}`);
     }
@@ -345,6 +356,11 @@ export class ExtendedKey {
   }
 
   private derivePathInner(path: string, strictBip32: boolean): ExtendedKey {
+    // Proven before `.trim()`, so both public path entries report a typed code
+    // rather than a bare TypeError for a caller who passes a number or nothing.
+    if (typeof path !== "string") {
+      throw err("invalid-path", "ExtendedKey.derivePath", `path must be a string, got ${typeName(path)}`);
+    }
     const parts = path.trim().split("/");
     // BIP32 writes the public chain as `M/…` and the private one as `m/…`. Both
     // name the same path; only the key you start from differs, and deriving a
@@ -450,6 +466,9 @@ export class ExtendedKey {
    * key it just parsed. See {@link copyOf}.
    */
   static fromSerialized(data: Uint8Array): ExtendedKey {
+    if (!isBytes(data)) {
+      throw err("invalid-argument", "ExtendedKey.fromSerialized", `serialization must be a Uint8Array, got ${typeName(data)}`);
+    }
     if (data.length !== SERIALIZED_LENGTH) throw err("bad-length", "ExtendedKey.fromSerialized", `expected ${SERIALIZED_LENGTH} bytes, got ${data.length}`);
     const version: [number, number, number, number] = [data[0]!, data[1]!, data[2]!, data[3]!];
     const depth = data[4]!;
