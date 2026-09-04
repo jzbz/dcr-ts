@@ -4,6 +4,114 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
+## Unreleased
+
+A second automated review pass, and the first whose findings were reproduced by
+running them rather than read from the source. Everything below was confirmed by
+executing it, and each guard was checked by deleting it and watching a test fail.
+
+### Fixed — found by review
+
+- **`ExtendedKey.fromSeed` accepted a *string* seed and derived a different,
+  fully valid master key.** `@noble`'s `toBytes` UTF-8-encodes a string before its
+  own byte check runs, so a seed handed over as hex text never failed — it became
+  the seed material. A 64-character hex seed, the likeliest wrong value at that
+  call site, sits inside the documented 16–64 window. The result signs, serializes
+  and produces addresses that pass this library's own `isValidAddress`, for a
+  wallet nobody meant to create. The worst shape of failure this package exists to
+  prevent, and it was silent.
+- **The four hash-address encoders checked length but not type.** A 20-character
+  string, a 20-element `Array<number>`, an array-like or a `Float64Array` all
+  satisfy `.length === 20`, and `Uint8Array.prototype.set` coerces element by
+  element, so `pubKeyHashAddress`, `scriptHashAddress`, `pubKeyHashEd25519Address`
+  and `pubKeyHashSchnorrAddress` returned well-formed, valid-checksum addresses for
+  hashes nobody holds the preimage of. `assertHash160` records this reasoning and
+  the pay-to-hash script builders were fixed with it in 0.2.0; their address-side
+  siblings were missed, in the same file that pass edited. The realistic way in is
+  not a bare string but a hash split into hex pairs and never parsed — `"0a"`
+  coerces to 0 and `"10"` to decimal 10, so the address shares a prefix with the
+  intended one and differs in the middle.
+- **`calcSignatureHash` type-checks its cached prefix.** The length test stood
+  alone, and `Writer.bytes` coerces, so a 32-character string committed the
+  preimage to 32 zero bytes: the prefix half stopped distinguishing transactions
+  entirely and `rawTxInSignature` returned a well-formed signature over a message
+  the caller did not hold.
+- **`addOutput` rejects a value that is not a `bigint`.** `Writer.i64`'s bounds
+  test is a BigInt relational comparison, which coerces rather than refuses, so
+  `""`, `" "` and `[]` all became a zero-atom output on a transaction that built,
+  hashed and signed cleanly — sending the whole input value to the miner as fee.
+  The plain `number` that looks like the likelier mistake was the one case that
+  already threw. `addInput`'s `valueIn` reaches the same writer and is checked too.
+- **A BIP39 passphrase that is not a string meant `String(v)`.** `@scure`'s salt is
+  the concatenation `"mnemonic" + passphrase`, which never rejects, so `null`
+  silently meant the passphrase `"null"` — and through `mnemonicToMasterKey`, a
+  different wallet with nothing raised. `passphrase ?? null` is ordinary
+  JavaScript, and a database column that is NULL for "no passphrase" is the
+  ordinary way to arrive at one. Only omitting the argument takes the default.
+- **A network is matched by its version prefixes, not by object identity.**
+  `decodeAddress` found its entry with `===`, the last place a `Network` turned on
+  the object rather than its contents, while every encoder read the prefix fields
+  off whatever it was handed. So one process holding two equal-but-not-identical
+  `mainnet` objects could encode an address with one and have the other refuse to
+  decode it — and this package invites exactly that, since its own `exports` map
+  hands `import` the ESM bundle and `require` the CJS one. `structuredClone`, a
+  worker boundary and a network read back from a JSON config do the same.
+  `DcrError` has been branded with a registry symbol for this reason since 0.2.0;
+  `Network` was not covered. The symptom was self-contradictory: a good address
+  rejected as `wrong-network`, reported as *"for mainnet, not mainnet"*.
+- **`signP2PKHInputs` no longer drops a signing it was asked to perform.** Two
+  entries sharing an `idx` let the last win: the earlier signature was computed and
+  discarded, and the input the caller meant to cover with the mistyped entry kept
+  its empty signature script. N signings requested, N−1 delivered, and no way to
+  notice, since the return value is the transaction rather than a per-input result.
+  Both outcomes fail closed — the overwritten input is unspendable — so this
+  reports the mistake rather than repairing it. Rejected before the prefix hash is
+  taken, so a refused batch leaves the transaction untouched.
+- **`isValidPublicKey` answered `true` for a hex string.** `@noble`'s `fromHex`
+  accepts one, so the predicate attested to a key the caller was not holding as
+  bytes, and `verifyHash` took the same string. Its two siblings in that file each
+  carry the `isBytes` check with a comment explaining why; this one did not.
+- **Nine more exported entries proved their argument's shape before reading it.**
+  `base58Encode` (a digit string encoded happily rather than failing),
+  `copyOf`, `Writer.u64`/`i64`/`bytes`, `dcrToAtoms`, `atomsToDcr`,
+  `ExtendedKey.derivePath` and `ExtendedKey.fromSerialized` reported bare engine
+  errors — or, for `base58Encode`, no error at all — instead of a `DcrError` a
+  caller can classify with `hasErrorCode`.
+- **`encodeWif` names a rejected signature type without quoting it.** The one
+  `${}` interpolation left in the library that a caller-chosen object could reach,
+  so its `toString` decided what the error message said; an object returning 5,000
+  characters of text with an embedded ANSI escape produced exactly that message.
+  `shown` exists for this and is documented at length; this line predated it.
+
+### Changed — behaviour a caller can observe
+
+Each is fail-closed, and each rejects only input the typed API never accepted.
+
+- `decodeAddress(address, null)` — and any supplied value that is not a `Network`
+  — now throws `invalid-argument` instead of falling back to network-agnostic
+  decoding, which is what `addressToScript` already refused. `isValidAddress` with
+  such a value is now `false`. Omitting the argument still infers the network.
+- `validateMnemonic` still answers `false` for a non-string phrase, which is what
+  a predicate is for and what `mnemonicToMasterKey` documents relying on, but now
+  by decision rather than by `@scure` catching its own `TypeError`. A malformed
+  *wordlist* throws, as it does at every other entry in that module — the wordlist
+  is the caller's configuration, not the subject being predicated.
+- `signP2PKHInputs` throws `invalid-argument` for a repeated `idx`.
+
+### Documented — a dcrd-faithful non-canonical address
+
+- **Ed25519 pay-to-pubkey addresses have one alias, and it matches dcrd.** The
+  oddness bit means nothing for an Ed25519 key, so it is masked off rather than
+  required to be clear: identifier bytes `0x01` and `0x81` name the same address,
+  decoding to the same key and the same pkScript, and only the `0x01` form is what
+  `pubKeyEd25519Address` emits. `encode(decode(x))` is therefore not always `x`
+  for this one kind. dcrd's `stdaddr.DecodeAddressV0` masks identically and its
+  `AddressPubKeyEd25519V0.String()` re-emits the `0x01` form too — verified
+  directly against dcrd, address for address and script for script. A sweep of
+  every identifier byte across all four networks, every WIF suite byte and every
+  extended-key version found this to be the only such alias in the decoders. Now
+  pinned by a test, so neither half of the parity can drift unnoticed.
+
 ## 0.2.1 — 2026-08-25
 
 **No changes to the library.** `src/` is byte-identical to 0.2.0 and the built

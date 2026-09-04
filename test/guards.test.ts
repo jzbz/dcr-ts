@@ -17,6 +17,7 @@ import { networks } from "../src/networks.js";
 import {
   addressToScript,
   pubKeyAddress,
+  pubKeyEd25519Address,
   pubKeyHashAddress,
   pubKeyHashEd25519Address,
   pubKeyHashSchnorrAddress,
@@ -1243,5 +1244,135 @@ describe("a network is the same network when its bytes are", () => {
       );
       expect(isValidAddress(addr, v as never), `isValidAddress ${name}`).toBe(false);
     }
+  });
+});
+
+describe("the Ed25519 pay-to-pubkey alias is dcrd's, and is pinned here", () => {
+  // The oddness bit means nothing for an Ed25519 key, so `decodePubKeyData`
+  // masks it off rather than requiring it clear. Identifier bytes 0x01 and 0x81
+  // therefore name the same address. That is not a bug to fix — dcrd's
+  // stdaddr.DecodeAddressV0 masks identically and its AddressPubKeyEd25519V0
+  // re-emits the 0x01 form, so both agree address-for-address and script-for-
+  // script — but it is the one place `encode(decode(x)) === x` does not hold,
+  // and nothing recorded it. Verified against the dcrd checkout: both bytes
+  // decode, both give pkScript 20…51be, and dcrd re-encodes 0x81 as 0x01 too.
+  const key = hexToBytes("0300000000000000000000000000000000000000000000000000000000000011");
+
+  function pubKeyOf(address: string, net = networks.mainnet): Uint8Array {
+    const d = decodeAddress(address, net);
+    if (!("pubKey" in d)) throw new Error(`expected a pay-to-pubkey address, got ${d.kind}`);
+    return d.pubKey;
+  }
+
+  function withIdentifier(ident: number, net = networks.mainnet): string {
+    const data = new Uint8Array(1 + 32);
+    data[0] = ident;
+    data.set(key, 1);
+    const full = new Uint8Array(2 + data.length);
+    full[0] = net.pubKeyAddrId[0];
+    full[1] = net.pubKeyAddrId[1];
+    full.set(data, 2);
+    return checkEncode(full);
+  }
+
+  test("both identifier bytes decode to the same key and the same script", () => {
+    const canonical = withIdentifier(0x01);
+    const alias = withIdentifier(0x81);
+    expect(alias).not.toBe(canonical);
+    // Pinned literally: these are the strings dcrd produced for this key.
+    expect(canonical).toBe("DkM4SfQo6X7EVdti2hh2HXin7dcUHQokweXfEdxDhTXKaGeVHNA6B");
+    expect(alias).toBe("DkRMFwzUYcBh4d9iQyjDjRoprkq57L1tojFUJRBPkCmCRuozsrZhg");
+
+    for (const a of [canonical, alias]) {
+      expect(decodeAddress(a, networks.mainnet).kind, a).toBe("pubkey-ed25519");
+      expect(bytesToHex(pubKeyOf(a)), a).toBe(bytesToHex(key));
+      expect(isValidAddress(a, networks.mainnet), a).toBe(true);
+    }
+    expect(bytesToHex(addressToScript(alias, networks.mainnet))).toBe(
+      bytesToHex(addressToScript(canonical, networks.mainnet)),
+    );
+    // dcrd's script for this key, byte for byte.
+    expect(bytesToHex(addressToScript(alias, networks.mainnet))).toBe(
+      "20030000000000000000000000000000000000000000000000000000000000001151be",
+    );
+  });
+
+  test("re-encoding normalises the alias away, as dcrd's String() does", () => {
+    const alias = withIdentifier(0x81);
+    const back = pubKeyEd25519Address(pubKeyOf(alias), networks.mainnet);
+    expect(back).toBe(withIdentifier(0x01));
+    expect(back).not.toBe(alias);
+
+    // So an address string is not a stable identity for this one kind. It is for
+    // every other: the same high bit on the secp256k1 suites names a genuinely
+    // different key — the Y coordinate's oddness — and both forms round-trip.
+    for (const ident of [0x00, 0x80]) {
+      const a = withIdentifier(ident);
+      const pub = pubKeyOf(a);
+      expect(bytesToHex(pub).slice(0, 2), `identifier 0x${ident.toString(16)}`).toBe(
+        ident & 0x80 ? "03" : "02",
+      );
+      expect(pubKeyAddress(pub, networks.mainnet), `round trip 0x${ident.toString(16)}`).toBe(a);
+    }
+    expect(pubKeyOf(withIdentifier(0x00))).not.toStrictEqual(pubKeyOf(withIdentifier(0x80)));
+  });
+
+  test("an unsupported suite byte is still refused", () => {
+    for (const ident of [0x03, 0x04, 0x7f, 0x83, 0xff]) {
+      expect(errorCode(() => decodeAddress(withIdentifier(ident), networks.mainnet)), `0x${ident.toString(16)}`)
+        .toBe("unsupported-signature-type");
+    }
+  });
+});
+
+describe("signP2PKHInputs will not silently drop a signing it was asked for", () => {
+  function threeInputTx(): Transaction {
+    const tx = new Transaction();
+    tx.version = 1;
+    for (let i = 0; i < 3; i++) {
+      const h = new Uint8Array(32);
+      h[0] = 0x10 + i;
+      tx.addInput({ hash: h, index: i, tree: TxTree.Regular }, { valueIn: 100000n });
+    }
+    tx.addOutput(250000n, subScript);
+    return tx;
+  }
+
+  test("a repeated index is the caller's mistake, and is reported", () => {
+    // The realistic shape is an off-by-one in a generated list: idx 1 written
+    // twice and idx 2 never, so input 1 kept the *second* entry's signature —
+    // over a different subScript, hence unspendable — and input 2 was left
+    // unsigned. Both fail closed, and neither said anything.
+    const tx = threeInputTx();
+    expect(
+      errorCode(() =>
+        signP2PKHInputs(tx, [
+          { idx: 0, subScript, privateKey: priv },
+          { idx: 1, subScript, privateKey: priv },
+          { idx: 1, subScript, privateKey: priv },
+        ]),
+      ),
+    ).toBe("invalid-argument");
+    // Rejected before anything was written, so the transaction is untouched.
+    for (const input of tx.inputs) expect(input.signatureScript.length).toBe(0);
+  });
+
+  test("distinct indices in any order still sign, and are unchanged", () => {
+    const straight = signP2PKHInputs(threeInputTx(), [
+      { idx: 0, subScript, privateKey: priv },
+      { idx: 1, subScript, privateKey: priv },
+      { idx: 2, subScript, privateKey: priv },
+    ]);
+    const shuffled = signP2PKHInputs(threeInputTx(), [
+      { idx: 2, subScript, privateKey: priv },
+      { idx: 0, subScript, privateKey: priv },
+      { idx: 1, subScript, privateKey: priv },
+    ]);
+    expect(bytesToHex(shuffled.serialize())).toBe(bytesToHex(straight.serialize()));
+    for (const input of straight.inputs) expect(input.signatureScript.length).toBeGreaterThan(64);
+    // Signing a subset is still allowed; only a repeat is not.
+    const partial = signP2PKHInputs(threeInputTx(), [{ idx: 1, subScript, privateKey: priv }]);
+    expect(partial.inputs[0]!.signatureScript.length).toBe(0);
+    expect(partial.inputs[1]!.signatureScript.length).toBeGreaterThan(64);
   });
 });

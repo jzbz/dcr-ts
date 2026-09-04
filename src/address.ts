@@ -222,6 +222,23 @@ function encodePubKeyData(compressedPubKey: Uint8Array): Uint8Array {
  * the suite with the high bit set when a secp256k1 key's Y is odd. dcrd's
  * `DecodeAddressV0` accepts all three under one address ID, so handling only
  * ECDSA reported a legitimate mainnet address as invalid.
+ *
+ * Ed25519 is the one suite where the decoder is **not** canonical, and it is
+ * dcrd-faithful in being so. The oddness bit means nothing for an Ed25519 key,
+ * so it is masked off rather than required to be clear, and identifier bytes
+ * `0x01` and `0x81` therefore name the same address: two distinct strings that
+ * decode to the same key and the same pkScript, of which only the `0x01` form is
+ * what {@link pubKeyEd25519Address} emits. `encode(decode(x))` is consequently
+ * not always `x` for this one kind. dcrd's `stdaddr.DecodeAddressV0` does the
+ * same masking and its `AddressPubKeyEd25519V0.String()` likewise re-emits the
+ * `0x01` form, so both implementations agree address-for-address and script-for-
+ * script; matching it is the point. A sweep of every identifier byte across all
+ * four networks, every WIF suite byte and every extended-key version found this
+ * to be the only such alias anywhere in the decoders — `0x00`/`0x80` and
+ * `0x02`/`0x82` name genuinely different secp256k1 keys and both round-trip.
+ *
+ * Do not treat a decoded address string as a stable identity for an Ed25519
+ * pay-to-pubkey address: compare the key bytes, or re-encode first.
  */
 function decodePubKeyData(data: Uint8Array): { kind: PubKeyAddressKind; pubKey: Uint8Array } {
   const sigType = data[0]! & ~SIG_TYPE_ODD_FLAG;
