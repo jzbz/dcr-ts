@@ -63,10 +63,16 @@ jobs:
       # bundler never reaches them, and letting dev-tool advisories break CI on a
       # library trains people to ignore it. The full audit still runs, for
       # visibility, without failing.
+      #
+      # The script tells an advisory apart from an unreachable audit endpoint and
+      # retries only the latter; release.yml runs the same one.
       - name: Audit what consumers install
-        run: npm audit --omit=dev --audit-level=high
+        run: .github/audit-production-deps.sh
+      # Informational, so it cannot fail — but it can still hang on the same
+      # endpoint, and waiting seven minutes to print nothing that gates anything
+      # is worse than skipping it.
       - name: Audit everything (informational)
-        run: npm audit || true
+        run: timeout 120 npm audit --fetch-retries=1 --fetch-timeout=60000 || true
 
   # The test fixture is ground truth generated from dcrd itself, so it is only
   # worth anything if it still matches what dcrd produces. Regenerate it and

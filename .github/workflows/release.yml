@@ -169,8 +169,12 @@ jobs:
       - name: Fail if the committed fixture has drifted
         run: git diff --exit-code -- test/fixtures/dcrd-vectors.json
 
+      # An advisory in a production dependency must stop a release; a registry
+      # that is briefly unreachable must not, since aborting here leaves a signed
+      # tag with nothing published against it. The script separates the two and
+      # retries only the second. Same script ci.yml runs.
       - name: Audit what consumers install
-        run: npm audit --omit=dev --audit-level=high
+        run: .github/audit-production-deps.sh
 
       - name: Show what will be published
         run: npm pack --dry-run

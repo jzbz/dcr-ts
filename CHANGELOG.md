@@ -98,6 +98,22 @@ Each is fail-closed, and each rejects only input the typed API never accepted.
   is the caller's configuration, not the subject being predicated.
 - `signP2PKHInputs` throws `invalid-argument` for a repeated `idx`.
 
+### Fixed — CI
+
+- **A registry outage no longer reds the build, or aborts a release.**
+  `npm audit` exits 1 both when it finds an advisory and when it simply cannot
+  reach the audit endpoint, and on 2026-09-04 a 503 failed CI after npm spent
+  seven minutes on its own internal retries. The same step gates `release.yml`,
+  where that would abort a publish and leave a signed tag with nothing shipped
+  against it. `.github/audit-production-deps.sh` now separates the two: an
+  advisory fails on the first attempt, since retrying only delays the report,
+  while an unreachable endpoint is retried with backoff and npm's own retrying is
+  capped so each attempt fails in seconds. An audit that never ran still fails —
+  passing a gate that did not execute is how a security check stops being one —
+  but it says so in those words. Both workflows run the one script so they cannot
+  drift. The informational full audit, which gates nothing, is now bounded by a
+  timeout rather than allowed to hang on the same endpoint.
+
 ### Documented — a dcrd-faithful non-canonical address
 
 - **Ed25519 pay-to-pubkey addresses have one alias, and it matches dcrd.** The
