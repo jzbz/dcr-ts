@@ -64,8 +64,16 @@ jobs:
       # library trains people to ignore it. The full audit still runs, for
       # visibility, without failing.
       #
-      # The script tells an advisory apart from an unreachable audit endpoint and
-      # retries only the latter; release.yml runs the same one.
+      # The npm that ships with the Node runtime posts to
+      # `/-/npm/v1/security/audits/quick`, which the registry is retiring and
+      # which answered a 400 "Invalid package tree" here on 2026-09-04. A current
+      # npm uses `/-/npm/v1/security/advisories/bulk` instead. release.yml
+      # already installs one, for OIDC; this job needs one for the endpoint.
+      - name: Install an npm that uses the supported audit endpoint
+        run: npm install -g npm@latest && npm --version
+      # The script tells an advisory apart from an unreachable audit endpoint,
+      # and both apart from a request the registry rejected. It retries only the
+      # middle one. release.yml runs the same script.
       - name: Audit what consumers install
         run: .github/audit-production-deps.sh
       # Informational, so it cannot fail — but it can still hang on the same

@@ -101,18 +101,25 @@ Each is fail-closed, and each rejects only input the typed API never accepted.
 ### Fixed — CI
 
 - **A registry outage no longer reds the build, or aborts a release.**
-  `npm audit` exits 1 both when it finds an advisory and when it simply cannot
-  reach the audit endpoint, and on 2026-09-04 a 503 failed CI after npm spent
-  seven minutes on its own internal retries. The same step gates `release.yml`,
-  where that would abort a publish and leave a signed tag with nothing shipped
-  against it. `.github/audit-production-deps.sh` now separates the two: an
-  advisory fails on the first attempt, since retrying only delays the report,
-  while an unreachable endpoint is retried with backoff and npm's own retrying is
-  capped so each attempt fails in seconds. An audit that never ran still fails —
-  passing a gate that did not execute is how a security check stops being one —
-  but it says so in those words. Both workflows run the one script so they cannot
-  drift. The informational full audit, which gates nothing, is now bounded by a
-  timeout rather than allowed to hang on the same endpoint.
+  `npm audit` exits 1 for three unrelated reasons — it found an advisory, the
+  registry was unreachable, or the registry rejected the request — and reports
+  all three as `audit endpoint returned an error`. Only the first should fail a
+  build, and on 2026-09-04 a 503 failed CI after npm spent seven minutes on its
+  own internal retries. The same step gates `release.yml`, where that would abort
+  a publish and leave a signed tag with nothing shipped against it.
+  `.github/audit-production-deps.sh` now tells them apart by HTTP status: an
+  advisory and a rejected request each fail on the first attempt, since retrying
+  fixes neither, while a 5xx, a 429 or a transport failure is retried with
+  backoff and npm's own retrying is capped so each attempt fails in seconds
+  rather than minutes. An audit that never ran still fails — passing a gate that
+  did not execute is how a security check stops being one — but it says so in
+  those words. Both workflows run the one script so they cannot drift.
+- **CI audits through the endpoint the registry still supports.** The npm bundled
+  with the Node runtime posts to `/-/npm/v1/security/audits/quick`, which the
+  registry is retiring and which answered a 400 `Invalid package tree` here; a
+  current npm uses `/-/npm/v1/security/advisories/bulk`. The `package` job now
+  installs one, as `release.yml` already did for OIDC. The informational full
+  audit, which gates nothing, is bounded by a timeout rather than left to hang.
 
 ### Documented — a dcrd-faithful non-canonical address
 
