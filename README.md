@@ -145,9 +145,11 @@ signP2PKHInputs(tx, [
 ]);
 ```
 
-Byte-identical to calling `signP2PKHInput` per input. On the hashing alone this
-is 12–26x for 50–1000 inputs; end to end the win is smaller (1.7x at 250 inputs)
-because ECDSA dominates. `calcSignatureHash` also takes an optional
+Byte-identical to calling `signP2PKHInput` per input, for a list of distinct
+indices — a repeated `idx` is rejected with `invalid-argument` rather than
+letting the later entry overwrite the earlier one's signature. On the hashing
+alone this is 12–26x for 50–1000 inputs; end to end the win is smaller (1.7x at
+250 inputs) because ECDSA dominates. `calcSignatureHash` also takes an optional
 `cachedPrefix` from `sigHashPrefixAll(tx)` if you are building signature scripts
 yourself.
 

@@ -109,6 +109,44 @@ function eq2(a: readonly [number, number], b: readonly [number, number]): boolea
   return a[0] === b[0] && a[1] === b[1];
 }
 
+/** The five prefixes {@link sameNetwork} compares, and every decode consults. */
+const ADDRESS_PREFIX_FIELDS = [
+  "pubKeyAddrId",
+  "pubKeyHashAddrId",
+  "pubKeyHashEdwardsAddrId",
+  "pubKeyHashSchnorrAddrId",
+  "scriptHashAddrId",
+] as const;
+
+/**
+ * Throw unless `network` carries the fields this module is about to read.
+ *
+ * A name alone is not enough. Checking only `typeof network.name === "string"`
+ * admitted a partial object — a hand-rolled stub, a test mock, a `Network` that
+ * lost fields on the way through a config — and `sameNetwork` then dereferenced
+ * five prefixes that were not there, for a bare `TypeError` where 0.2.x had
+ * given a typed `wrong-network`. Proving the shape here keeps every failure a
+ * `DcrError`, which is the contract `hasErrorCode` callers rely on.
+ */
+function assertNetwork(network: Network, who: string): void {
+  const shaped =
+    typeof network === "object" &&
+    network !== null &&
+    typeof network.name === "string" &&
+    ADDRESS_PREFIX_FIELDS.every((f) => {
+      const p: unknown = network[f];
+      return Array.isArray(p) && p.length === 2 && typeof p[0] === "number" && typeof p[1] === "number";
+    });
+  if (!shaped) {
+    throw err(
+      "invalid-argument",
+      who,
+      `network must be a Network with its address prefixes, got ${typeName(network)} ` +
+        `(pass mainnet, testnet3, simnet or regnet)`,
+    );
+  }
+}
+
 /**
  * True when two `Network` values name the same network for address purposes.
  *
@@ -276,7 +314,16 @@ export function pubKeyAddress(compressedPubKey: Uint8Array, network: Network): s
   return encode(network.pubKeyAddrId, encodePubKeyData(compressedPubKey));
 }
 
-/** Encode a 32-byte Ed25519 public key as a pay-to-pubkey address. */
+/**
+ * Encode a 32-byte Ed25519 public key as a pay-to-pubkey address.
+ *
+ * This is the one address kind where a decoded string is not a stable identity.
+ * Identifier bytes `0x01` and `0x81` name the same address — same key, same
+ * pkScript — and only the `0x01` form is emitted here, so `encode(decode(x))`
+ * does not always give back `x`. dcrd behaves identically; see
+ * {@link decodeAddress}. Compare the key bytes, or re-encode first, rather than
+ * comparing address strings.
+ */
 export function pubKeyEd25519Address(pubKey: Uint8Array, network: Network): string {
   if (pubKey.length !== 32) {
     throw err("invalid-public-key", "pubKeyEd25519Address", `an Ed25519 public key must be 32 bytes, got ${pubKey.length}`);
@@ -329,10 +376,15 @@ export function addressFromScript(redeemScript: Uint8Array, network: Network): s
  * belong to it; otherwise the network is inferred from the version prefix.
  *
  * "Given" means a `Network`: omit the argument to infer, but anything else
- * supplied for it is rejected rather than treated as an omission. A network is
- * matched by its version prefixes rather than by object identity, so a second
- * copy of this package, a `structuredClone` or a config-file round trip all
- * work. See {@link sameNetwork}.
+ * supplied for it — including a partial network missing its prefixes — is
+ * rejected with `invalid-argument` rather than treated as an omission. A network
+ * is matched by comparing its five address version prefixes rather than by object
+ * identity, so a second copy of this package, a `structuredClone` or a
+ * config-file round trip all work.
+ *
+ * One decoded string is not canonical: for the Ed25519 pay-to-pubkey kind the
+ * identifier bytes `0x01` and `0x81` decode to the same key and the same
+ * pkScript, and re-encoding always emits the `0x01` form. dcrd does the same.
  */
 export function decodeAddress(address: string, network?: Network): DecodedAddress {
   // Bound the input before decoding. base58 decoding is quadratic, so without
@@ -347,13 +399,7 @@ export function decodeAddress(address: string, network?: Network): DecodedAddres
   // that is not a network does not: falling back to network-agnostic decoding
   // for a `null` that a caller meant as a network is the failure `addressToScript`
   // already refuses, and `network ?? null` is an ordinary way to arrive at one.
-  if (network !== undefined && (!network || typeof network.name !== "string")) {
-    throw err(
-      "invalid-argument",
-      "decodeAddress",
-      `network must be a Network, got ${typeName(network)} (pass mainnet, testnet3, simnet or regnet, or omit it)`,
-    );
-  }
+  if (network !== undefined) assertNetwork(network, "decodeAddress");
   if (address.length > MAX_ADDRESS_LENGTH) {
     throw err(
       "input-too-long",
@@ -428,13 +474,7 @@ export function addressToScript(address: string, network: Network): Uint8Array {
   // Checked at runtime, not just by the type system: a JavaScript caller (or a
   // stale `.d.ts`) can still pass nothing, and silently falling back to
   // network-agnostic decoding is the exact failure this parameter exists to stop.
-  if (!network || typeof network.name !== "string") {
-    throw err(
-      "invalid-argument",
-      "addressToScript",
-      "a network is required (pass mainnet, testnet3, simnet or regnet)",
-    );
-  }
+  assertNetwork(network, "addressToScript");
   const d = decodeAddress(address, network);
   switch (d.kind) {
     case "pubkeyhash-ecdsa":

@@ -60,7 +60,7 @@ import {
   scalarToBytes,
 } from "../src/keys.js";
 import { blake256, hash160 } from "../src/hash.js";
-import { packVersion, Transaction, TxTree } from "../src/tx.js";
+import { NULL_VALUE_IN, packVersion, Transaction, TxTree } from "../src/tx.js";
 import { copyOf, Writer } from "../src/bytes.js";
 import { atomsToDcr, dcrToAtoms } from "../src/amount.js";
 import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
@@ -1011,40 +1011,50 @@ describe("a wrong shape must not be allowed to answer", () => {
       ).toBe("invalid-argument");
     }
     // And the same value on the input side, which reaches the same writer.
+    const outPoint = { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular };
     for (const [name, v] of [...wrongShapes, ["numeric string", "100000000"]] as Array<
       [string, unknown]
     >) {
-      if (v === undefined) continue; // omitting valueIn is how the default is taken
+      // null and undefined are how the documented default is taken; see below.
+      if (v === undefined || v === null) continue;
       expect(
-        errorCode(() =>
-          new Transaction().addInput(
-            { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
-            { valueIn: v as bigint },
-          ),
-        ),
+        errorCode(() => new Transaction().addInput(outPoint, { valueIn: v as bigint })),
         `addInput valueIn ${name}`,
       ).toBe("invalid-argument");
     }
     expect(
       errorCode(() =>
-        new Transaction().addInput(
-          { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
-          { signatureScript: "a".repeat(25) as unknown as Uint8Array },
-        ),
+        new Transaction().addInput(outPoint, {
+          signatureScript: "a".repeat(25) as unknown as Uint8Array,
+        }),
       ),
       "addInput signatureScript",
     ).toBe("invalid-argument");
-    // An empty string is falsy, so it skipped `copyOf` altogether and silently
-    // produced an empty signature script rather than reporting the wrong type.
-    expect(
-      errorCode(() =>
-        new Transaction().addInput(
-          { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular },
-          { signatureScript: "" as unknown as Uint8Array },
-        ),
-      ),
-      "addInput signatureScript empty string",
-    ).toBe("invalid-argument");
+  });
+
+  test("an option guard agrees with the default standing beside it", () => {
+    // `opts.valueIn ?? NULL_VALUE_IN` and the truthiness test on
+    // `signatureScript` both treat "not supplied" as including null, so a guard
+    // testing `!== undefined` made these two options behave differently from
+    // `sequence` and `blockHeight` next to them, and threw where 0.2.x returned
+    // the documented default. JSON carries null and never undefined, so an input
+    // rebuilt from an RPC response is the ordinary way to arrive here.
+    const outPoint = { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular };
+    const omitted = new Transaction().addInput(outPoint, {});
+    for (const [name, opts] of [
+      ["valueIn null", { valueIn: null }],
+      ["signatureScript null", { signatureScript: null }],
+      ["signatureScript empty string", { signatureScript: "" }],
+      ["sequence null", { sequence: null }],
+      ["blockHeight null", { blockHeight: null }],
+      ["blockIndex null", { blockIndex: null }],
+    ] as Array<[string, object]>) {
+      const tx = new Transaction().addInput(outPoint, opts);
+      expect(bytesToHex(tx.serialize()), name).toBe(bytesToHex(omitted.serialize()));
+    }
+    // Explicitly: the value that used to come back, and came back again.
+    expect(new Transaction().addInput(outPoint, { valueIn: null } as object).inputs[0]!.valueIn)
+      .toBe(NULL_VALUE_IN);
   });
 
   test("the writer and its helpers refuse what they would otherwise coerce", () => {
@@ -1374,5 +1384,79 @@ describe("signP2PKHInputs will not silently drop a signing it was asked for", ()
     const partial = signP2PKHInputs(threeInputTx(), [{ idx: 1, subScript, privateKey: priv }]);
     expect(partial.inputs[0]!.signatureScript.length).toBe(0);
     expect(partial.inputs[1]!.signatureScript.length).toBeGreaterThan(64);
+  });
+});
+
+describe("everything thrown is still a DcrError, including from the new guards", () => {
+  // The guards added for the review found their own way to break the contract
+  // they exist to serve: each proved one field and then read others that a
+  // partial value does not have, so `hasErrorCode` went false and a catch that
+  // rethrows anything that is not a DcrError started rethrowing. 0.2.x gave a
+  // typed error for both of these.
+  const hash = new Uint8Array(20).fill(0xab);
+  const addr = pubKeyHashAddress(hash, networks.mainnet);
+  const phrase = generateMnemonic(128);
+
+  test("a partial network is an argument fault, not a TypeError", () => {
+    const partials: Array<[string, unknown]> = [
+      ["name only", { name: "mainnet" }],
+      ["name and one prefix", { name: "mainnet", pubKeyHashAddrId: [0x07, 0x3f] }],
+      ["a network missing one prefix", (() => {
+        const n: Record<string, unknown> = { ...networks.mainnet };
+        delete n.scriptHashAddrId;
+        return n;
+      })()],
+      ["prefix of the wrong length", { ...networks.mainnet, pubKeyAddrId: [1] }],
+      ["prefix holding non-numbers", { ...networks.mainnet, pubKeyAddrId: ["a", "b"] }],
+      ["name of the wrong type", { ...networks.mainnet, name: 42 }],
+    ];
+    for (const [name, v] of partials) {
+      expect(errorCode(() => decodeAddress(addr, v as never)), `decodeAddress ${name}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => addressToScript(addr, v as never)), `addressToScript ${name}`)
+        .toBe("invalid-argument");
+      expect(isValidAddress(addr, v as never), `isValidAddress ${name}`).toBe(false);
+    }
+    // Still a complete network, so it still works.
+    expect(decodeAddress(addr, { ...networks.mainnet }).network.name).toBe("mainnet");
+  });
+
+  test("a wordlist that is not a list is an argument fault, not a TypeError", () => {
+    for (const [name, v] of [
+      ["null", null],
+      ["number", 7],
+      ["string", "english"],
+      ["object", {}],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => validateMnemonic(phrase, v as never)), `validateMnemonic ${name}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => mnemonicToEntropy(phrase, v as never)), `mnemonicToEntropy ${name}`)
+        .toBe("invalid-argument");
+      expect(
+        errorCode(() => mnemonicToMasterKey(phrase, networks.mainnet, "", v as never)),
+        `mnemonicToMasterKey ${name}`,
+      ).toBe("invalid-argument");
+    }
+    expect(validateMnemonic(phrase)).toBe(true);
+  });
+
+  test("verifyHash holds the same line its predicate does", () => {
+    // `@noble`'s verify accepts a hex string as the key, so this answered `true`
+    // for a value `isValidPublicKey` answers `false` for.
+    const priv = new Uint8Array(32).fill(3);
+    const pub = publicKeyFromPrivate(priv);
+    const h = new Uint8Array(32).fill(9);
+    const sig = signHash(h, priv);
+    expect(verifyHash(h, sig, pub), "the real key still verifies").toBe(true);
+    for (const [name, v] of [
+      ["hex string of that key", bytesToHex(pub)],
+      ["null", null],
+      ["Array<number> of 33", Array.from(pub)],
+      ["array-like", { length: 33 }],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => verifyHash(h, sig, v as Uint8Array)), `verifyHash ${name}`)
+        .toBe("invalid-argument");
+      expect(isValidPublicKey(v as Uint8Array), `isValidPublicKey ${name}`).toBe(false);
+    }
   });
 });

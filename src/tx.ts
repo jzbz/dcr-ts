@@ -187,14 +187,25 @@ export class Transaction {
     // `valueIn` reaches `Writer.i64`, whose range test is a BigInt comparison and
     // so coerces its other operand instead of rejecting it. Checked at the
     // construction path too, where the caller still has the value in hand.
-    if (opts.valueIn !== undefined && typeof opts.valueIn !== "bigint") {
+    //
+    // `!= null` rather than `!== undefined`, so the guard agrees with the default
+    // it guards: `opts.valueIn ?? NULL_VALUE_IN` below treats null and undefined
+    // alike, so rejecting an explicit `null` made this option behave differently
+    // from `sequence` and `blockHeight` beside it, and threw where 0.2.x returned
+    // the documented default. JSON has no `undefined`, so an input rebuilt from
+    // an RPC response is the ordinary way to arrive with a null here.
+    if (opts.valueIn != null && typeof opts.valueIn !== "bigint") {
       throw err(
         "invalid-argument",
         "tx.addInput",
         `valueIn must be a bigint, got ${typeName(opts.valueIn)}`,
       );
     }
-    if (opts.signatureScript !== undefined && !isBytes(opts.signatureScript)) {
+    // Truthiness, to agree with the ternary below: `""` and `null` both already
+    // meant "no signature script" and produced the same empty one, so rejecting
+    // them would break a caller without making any byte safer. A *truthy* value
+    // that is not bytes is the case that mattered — it reached `copyOf`.
+    if (opts.signatureScript && !isBytes(opts.signatureScript)) {
       throw err(
         "invalid-argument",
         "tx.addInput",

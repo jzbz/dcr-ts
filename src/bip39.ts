@@ -66,6 +66,14 @@ function assertPassphrase(passphrase: string, who: string): void {
  * with a plain `Error`, which would escape the typed-error contract.
  */
 function assertWordlist(wordlist: Wordlist, who: string): void {
+  // Shape before length, for the reason every other entry in this library now
+  // checks it: `wordlist.length` on a `null` is a bare TypeError, which escapes
+  // the contract that everything thrown here is a `DcrError`. `null` is what a
+  // caller writing `chosen ?? null`, or reading a list out of a config, arrives
+  // with — and 0.2.x answered `false` for it rather than throwing at all.
+  if (!Array.isArray(wordlist)) {
+    throw err("invalid-argument", who, `wordlist must be an array of 2048 words, got ${typeName(wordlist)}`);
+  }
   if (wordlist.length !== 2048) {
     throw err("invalid-argument", who, `wordlist must hold 2048 words, got ${wordlist.length}`);
   }

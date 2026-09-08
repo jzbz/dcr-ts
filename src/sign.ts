@@ -7,7 +7,7 @@
  */
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { err } from "./errors.js";
-import { isBytes } from "./bytes.js";
+import { isBytes, typeName } from "./bytes.js";
 import { assertPrivateKey, publicKeyFromPrivate } from "./keys.js";
 import { pushData } from "./script.js";
 import {
@@ -73,6 +73,14 @@ export function verifyHash(
   // one case that matters — a 31-byte hash verifies against a signature over its
   // zero-padded 32-byte form, so `true` here would attest to the wrong message.
   assertHash32(hash, "verifyHash");
+  // `@noble`'s verify accepts a hex *string* as the key, so this attested to a
+  // key the caller was not holding as bytes — and answered `true` for a value
+  // `isValidPublicKey` answers `false` for. Thrown rather than returned as
+  // `false` for the same reason the hash is: a wrong-typed key is a caller bug,
+  // not a failed verification.
+  if (!isBytes(publicKey)) {
+    throw err("invalid-argument", "verifyHash", `public key must be a Uint8Array, got ${typeName(publicKey)}`);
+  }
   try {
     const sig = secp256k1.Signature.fromDER(derSignature);
     // Require the *canonical* DER encoding, matching dcrd's
@@ -202,6 +210,11 @@ export interface P2PKHInputToSign {
  * input per call, so signing stays O(N²). On the hashing alone it measured 12x at
  * 50 inputs and 26x at 500; end to end the gain is smaller (1.7x at 250) because
  * ECDSA dominates.
+ *
+ * Every `idx` in `toSign` must be distinct. A repeat is rejected with
+ * `invalid-argument` before anything is written, because letting the later entry
+ * win silently dropped a signing the caller asked for; see the comment on the
+ * check itself.
  *
  * The prefix hash is taken **before** any signature script is assigned, which is
  * also why this is correct: the prefix commits to no witness data, so writing

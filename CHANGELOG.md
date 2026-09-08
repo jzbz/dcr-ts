@@ -8,7 +8,13 @@ This library has **not** been independently audited. See [SECURITY.md](SECURITY.
 
 A second automated review pass, and the first whose findings were reproduced by
 running them rather than read from the source. Everything below was confirmed by
-executing it, and each guard was checked by deleting it and watching a test fail.
+executing it against the published 0.2.1, and every guard but two was checked by
+deleting it and watching a test fail — the two exceptions are defence in depth
+behind `Writer.bytes` and `@scure`'s own catch, so deleting either leaves the
+downstream guard to catch the same case.
+
+Read the breaking section before upgrading: several arguments that 0.2.1 accepted
+and answered now throw, and one predicate answers differently.
 
 ### Fixed — found by review
 
@@ -41,7 +47,8 @@ executing it, and each guard was checked by deleting it and watching a test fail
   `""`, `" "` and `[]` all became a zero-atom output on a transaction that built,
   hashed and signed cleanly — sending the whole input value to the miner as fee.
   The plain `number` that looks like the likelier mistake was the one case that
-  already threw. `addInput`'s `valueIn` reaches the same writer and is checked too.
+  already threw. `addInput`'s `valueIn` and `signatureScript` reach the same
+  writer and are checked too.
 - **A BIP39 passphrase that is not a string meant `String(v)`.** `@scure`'s salt is
   the concatenation `"mnemonic" + passphrase`, which never rejects, so `null`
   silently meant the passphrase `"null"` — and through `mnemonicToMasterKey`, a
@@ -67,36 +74,78 @@ executing it, and each guard was checked by deleting it and watching a test fail
   Both outcomes fail closed — the overwritten input is unspendable — so this
   reports the mistake rather than repairing it. Rejected before the prefix hash is
   taken, so a refused batch leaves the transaction untouched.
-- **`isValidPublicKey` answered `true` for a hex string.** `@noble`'s `fromHex`
-  accepts one, so the predicate attested to a key the caller was not holding as
-  bytes, and `verifyHash` took the same string. Its two siblings in that file each
-  carry the `isBytes` check with a comment explaining why; this one did not.
+- **`isValidPublicKey` answered `true` for a hex string, and `verifyHash` took
+  the same string.** `@noble` accepts hex wherever it accepts a key, so the
+  predicate attested to a key the caller was not holding as bytes and the verifier
+  agreed with it. Both now require bytes: the predicate answers `false`, and
+  `verifyHash` throws `invalid-argument`, for the reason it already threw on a
+  wrong-length hash — a wrong-typed key is a caller bug, not a failed
+  verification. `isValidPublicKey`'s two siblings in that file already carried the
+  check.
 - **Nine more exported entries proved their argument's shape before reading it.**
-  `base58Encode` (a digit string encoded happily rather than failing),
-  `copyOf`, `Writer.u64`/`i64`/`bytes`, `dcrToAtoms`, `atomsToDcr`,
-  `ExtendedKey.derivePath` and `ExtendedKey.fromSerialized` reported bare engine
-  errors — or, for `base58Encode`, no error at all — instead of a `DcrError` a
-  caller can classify with `hasErrorCode`.
+  Four of them failed *silently* rather than loudly: `base58Encode` encoded a
+  digit string into a plausible base58 string, and `Writer.u64`, `Writer.i64` and
+  `Writer.bytes` each accepted a wrong-shaped operand and wrote bytes for it.
+  `copyOf`, `dcrToAtoms`, `atomsToDcr`, `ExtendedKey.derivePath` and
+  `ExtendedKey.fromSerialized` reported bare engine errors instead of a `DcrError`
+  a caller can classify with `hasErrorCode`.
 - **`encodeWif` names a rejected signature type without quoting it.** The one
   `${}` interpolation left in the library that a caller-chosen object could reach,
   so its `toString` decided what the error message said; an object returning 5,000
   characters of text with an embedded ANSI escape produced exactly that message.
   `shown` exists for this and is documented at length; this line predated it.
 
-### Changed — behaviour a caller can observe
+### Changed — breaking
 
-Each is fail-closed, and each rejects only input the typed API never accepted.
+Every change is fail-closed, and every guard in the section above rejects input
+the *typed* API never accepted — but two of the three below can be reached by code
+that typechecks, because neither index distinctness nor wordlist length is
+expressible in the type system. A JavaScript caller can reach all of them.
 
-- `decodeAddress(address, null)` — and any supplied value that is not a `Network`
-  — now throws `invalid-argument` instead of falling back to network-agnostic
-  decoding, which is what `addressToScript` already refused. `isValidAddress` with
-  such a value is now `false`. Omitting the argument still infers the network.
-- `validateMnemonic` still answers `false` for a non-string phrase, which is what
-  a predicate is for and what `mnemonicToMasterKey` documents relying on, but now
-  by decision rather than by `@scure` catching its own `TypeError`. A malformed
-  *wordlist* throws, as it does at every other entry in that module — the wordlist
-  is the caller's configuration, not the subject being predicated.
-- `signP2PKHInputs` throws `invalid-argument` for a repeated `idx`.
+- **A supplied `network` must be a `Network`.** `decodeAddress(address, null)` —
+  and `0`, `""`, `false`, a partial object, anything that is not a network — now
+  throws `invalid-argument` instead of falling back to network-agnostic decoding,
+  which is what `addressToScript` already refused. `isValidAddress` with such a
+  value goes from `true` to **`false`**, silently, which is the one change here
+  that does not announce itself: a caller storing the selected network as `null`
+  to mean "any" will find every address rejected. Omitting the argument still
+  infers the network, as before.
+- **A malformed wordlist throws where `validateMnemonic` used to answer.** The
+  phrase is still answered `false` for a non-string, which is what a predicate is
+  for and what `mnemonicToMasterKey` documents relying on — but now by decision
+  rather than by `@scure` catching its own `TypeError`. The wordlist is the
+  caller's configuration rather than the subject being predicated, so a list that
+  is not 2048 words throws, as it already did at every other entry in that module.
+- **`signP2PKHInputs` rejects a repeated `idx`.** It used to let the later entry
+  overwrite the earlier one's signature script, dropping a signing the caller
+  asked for with nothing to notice it by. `readonly P2PKHInputToSign[]` cannot
+  express distinctness, so this is reachable from code that typechecks.
+- **Wrong-shaped arguments throw where they were coerced.** Every guard in the
+  section above is a behaviour change for a JavaScript caller, and one is worth
+  naming on its own: `pubKeyHashAddress(Array.from(hash), network)` returned the
+  correct address in 0.2.1 and now throws, because a plain `Array` is not bytes.
+  `Array.from` is how a `Uint8Array` degrades through `JSON.stringify`, so a hash
+  rebuilt from JSON is the ordinary way to arrive there. Convert with
+  `Uint8Array.from` before calling.
+
+### Fixed — regressions in the guards above, before release
+
+Caught by reproducing the whole diff against the published 0.2.1 rather than by
+the tests written alongside the guards, which is what that comparison is for.
+
+- **Two guards broke the contract they exist to serve.** `validateMnemonic(phrase,
+  null)` and `decodeAddress(address, partialNetwork)` each proved one field and
+  then read others a partial value does not have, throwing a bare `TypeError`
+  where 0.2.1 had answered `false` and thrown a typed `wrong-network`. Both are
+  `DcrError`s again, so `hasErrorCode` classifies them and a catch that rethrows
+  non-`DcrError`s no longer rethrows.
+- **Two option guards disagreed with the defaults beside them.**
+  `addInput(outPoint, { valueIn: null })` threw, where `opts.valueIn ??
+  NULL_VALUE_IN` had always taken the documented default — so `valueIn` behaved
+  differently from `sequence` and `blockHeight` next to it. JSON carries `null`
+  and never `undefined`, so an input rebuilt from an RPC response is the ordinary
+  way there. `signatureScript` is aligned the same way: `null` and `""` mean "no
+  script" as they always did, and only a *truthy* non-`Uint8Array` is rejected.
 
 ### Fixed — CI
 
