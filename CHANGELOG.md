@@ -4,7 +4,7 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
-## Unreleased
+## 0.3.0 — 2026-09-08
 
 A second automated review pass, and the first whose findings were reproduced by
 running them rather than read from the source. Everything below was confirmed by
