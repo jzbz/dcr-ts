@@ -52,7 +52,7 @@ jobs:
       # to the supplied tag on a manual run.
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref_name }}
           # The tag object itself is needed to check its signature, and the
@@ -110,7 +110,7 @@ jobs:
           fi
           echo "tag and package.json agree on ${pkg}"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -154,7 +154,7 @@ jobs:
             console.log(`both builds export ${esm.length} symbols`);
           })'
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache-dependency-path: vectorgen/go.sum
