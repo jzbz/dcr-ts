@@ -4,7 +4,7 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
-## Unreleased
+## 0.4.0 — 2026-10-01
 
 The three runtime dependencies move a major version — `@noble/curves`,
 `@noble/hashes` and `@scure/bip39` from 1.x to 2.4.0 — and the supported Node
