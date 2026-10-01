@@ -4,6 +4,240 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
+## Unreleased
+
+The three runtime dependencies move a major version — `@noble/curves`,
+`@noble/hashes` and `@scure/bip39` from 1.x to 2.4.0 — and the supported Node
+floor moves from 18 to 24. The library's own code changed where the 2.x APIs
+required it, and where 2.x would otherwise have thrown untyped errors. Outside a
+few BIP39 edge cases, nothing it emits or accepts changed: a differential run of
+501,918 cases against the published 0.3.0, through both module formats of each,
+found every other output byte-identical and every other accept/reject decision
+the same.
+
+Read the breaking section before upgrading: Node 24 is the floor, ill-formed
+Unicode in a BIP39 string now throws where 0.3.0 derived a seed from it, a
+custom wordlist that repeats a word is now refused, and deriving keys and
+signing now read the CSPRNG.
+
+### Breaking
+
+- **Node 24 or newer.** `engines.node` goes from `>=18` to `>=24`, and CI tests
+  24 and 26 where it tested 18, 20, 22 and 24. Node 18 and 20 are end-of-life,
+  and the new dependencies set a floor of their own: `@noble/curves` and
+  `@noble/hashes` 2.x declare `>= 20.19.0`, and vitest 5 runs on `^22.12 || ^24
+  || >=26`. Node 22 is still in maintenance until April 2027, but nothing here
+  tests it, so `engines` no longer claims it.
+- **The CommonJS build loads its dependencies through `require(esm)`.** All
+  three 2.x packages are ESM-only — `"type": "module"`, with no `require`
+  condition in their `exports` — so `dist/index.cjs` `require`s ES modules,
+  which Node 24 does without a flag. The entry-point check CI runs, which loads
+  both builds and compares what they export, passes on Node 26 with 95 symbols
+  each.
+- **A BIP39 string holding an unpaired surrogate is refused, not derived from.**
+  A lone UTF-16 surrogate has no UTF-8 encoding. `@scure/bip39` 1.x encoded each
+  one as U+FFFD and carried on, so `"\uD800"`, `"\uDBFF"` and `"\uFFFD"` keyed
+  the same seed, and a passphrase damaged by a lossy decode or sliced through a
+  surrogate pair opened a wallet nobody chose, with nothing raised. 2.x refuses
+  such strings, but with a bare `TypeError`, which would break the contract that
+  everything thrown here is a `DcrError`. So the check is made here first:
+  `mnemonicToSeed` and `mnemonicToMasterKey` throw `invalid-argument` for an
+  ill-formed passphrase, and `mnemonicToSeed` throws `invalid-mnemonic` for an
+  ill-formed phrase — the code `validateMnemonic` and `mnemonicToEntropy`
+  already gave that phrase. **A seed 0.3.0 derived from an ill-formed phrase or
+  passphrase is the seed of the same strings after `toWellFormed()`**, which is
+  the way back into a wallet created that way; the differential run asserts that
+  equality on all 120 `mnemonicToSeed` cases it built with a lone surrogate in
+  one or the other. A well-formed surrogate *pair*, such as an emoji, is
+  unaffected.
+- **A wordlist entry that is not a well-formed string is an argument fault.**
+  `assertWordlist` checked for an array of 2048; it now checks every entry, and
+  a non-string or an entry holding an unpaired surrogate throws
+  `invalid-argument` naming its index, from all five entry points that take a
+  wordlist. `@scure` 2.x checks entries too, but it threw a bare `TypeError` out
+  of `entropyToMnemonic` and `generateMnemonic`, and inside `mnemonicToEntropy`
+  and `validateMnemonic` a wordlist fault came out as `invalid-mnemonic` or
+  `false` — blaming the phrase for the caller's configuration. So these calls
+  now throw where 0.3.0 variously accepted such a list, threw a bare error or
+  `invalid-mnemonic`, or had `validateMnemonic` answer `true` (a lone-surrogate
+  entry) or `false` (a non-string one) — the treatment a list of the wrong
+  length already had. A non-string entry escaping `entropyToMnemonic` and
+  `generateMnemonic` as a bare error predates this upgrade and is fixed with it.
+  The entry checks, with the repeated-word check below, cost about 24 µs per
+  call on a list that is not frozen, against 76 µs for `@scure`'s own
+  `validateMnemonic`. A list that cannot change — frozen, with every entry its
+  own data property rather than a getter or a hole — is checked once and its
+  verdict remembered; that covers the default and every list `@scure` 2.x ships.
+  Frozen alone is not enough, since a getter can answer differently on each read
+  and a hole reads through to `Array.prototype`.
+- **A custom wordlist that repeats a word is refused.** `assertWordlist` now
+  throws `invalid-argument` naming both positions, from all five entry points
+  that take a wordlist, where 0.3.0 accepted the list. A repeated entry gives a
+  phrase word two readings, and `@scure` checks for it in neither version:
+  1.6.0 looked words up through a `Map` built from the list, so the word meant
+  its *last* index, and 2.4.0 uses `indexOf`, which finds the *first*. Left to
+  `@scure`, a phrase using the repeated word would pass the checksum under one
+  version and fail it under the other — in `validateMnemonic`,
+  `mnemonicToEntropy` and `mnemonicToMasterKey` — and a differential run with
+  such lists passed through found 5,665 divergences, 62 of them cases where both
+  versions accepted the phrase and `mnemonicToEntropy` returned different
+  entropy: a silent wrong answer rather than a refusal. Refusing the list is the
+  one answer that does not depend on which reading the version underneath
+  takes. `entropyToMnemonic` and `generateMnemonic` refuse it as well, since a
+  phrase made from such a list need not decode back to the entropy it was made
+  from. Seeds never depended on the list — PBKDF2 runs over the phrase text —
+  so a wallet made from such a phrase is still reached through `mnemonicToSeed`,
+  or through `mnemonicToMasterKey` with the list corrected. None of the ten
+  wordlists `@scure/bip39` ships repeats a word, including after NFKD, and all
+  ten are identical between 1.6.0 and 2.4.0.
+- **`englishWordlist` is frozen.** It is `@scure`'s own array, which 2.x freezes
+  and 1.6.0 did not, so a write to it now throws in strict-mode code and is
+  ignored elsewhere. `Wordlist` is `readonly string[]`, so only code that casts
+  the type away could write to it — and in 0.3.0 such a write changed the
+  default list every BIP39 entry point here checks against.
+- **Deriving keys and signing now read the CSPRNG.** `@noble/curves` 2.x blinds
+  every multiplication of the curve's base point, and every signature's nonce
+  inversion, with fresh bytes from `crypto.getRandomValues`, and probes it on
+  import; 1.x drew none. Outputs do not change — nonces are still RFC 6979,
+  and signatures are byte-identical — but three things do. With no CSPRNG at
+  import, `@noble` silently takes its unblinded constant-time path instead. If
+  the CSPRNG throws after import, `publicKeyFromPrivate`, `signHash`, the
+  signing helpers built on it, and every `ExtendedKey` operation that
+  multiplies (`fromSeed`, parsing a private key, `derive`) throw `@noble`'s own
+  untyped error rather than a `DcrError`; 0.3.0 kept working. And code that
+  stubs `crypto.getRandomValues` with a fixed sequence, to make
+  `generateMnemonic` reproducible, gets a different phrase when a key was
+  derived or anything signed before it, because those calls used up part of the
+  sequence; under 0.3.0 the phrase was the same either way.
+  [SECURITY.md](SECURITY.md) describes this under Randomness.
+- **`Object.hasOwn` must exist at load.** `@noble/curves` 2.x calls it while
+  constructing secp256k1, on import; 0.3.0 loaded without it. It is ES2022 —
+  Chrome and Edge 93, Firefox 92, Safari 15.4 — and a bundler's syntax target
+  does not polyfill a missing built-in, so on an older browser the import now
+  throws unless the page supplies it.
+- **Errors that were already untyped changed class and wording.** A few inputs
+  reach `@noble` or `@scure` unchecked and are refused there, in 0.3.0 and now
+  alike, so they escape the `DcrError` contract in both; the upgrade turns their
+  `Error` into a `TypeError` with different text. The differential run found 50:
+  a non-boolean `compressed` flag on `publicKeyFromPrivate`, `signatureScript`,
+  `signP2PKHInput` and `signP2PKHInputs`; non-`Uint8Array` entropy to
+  `entropyToMnemonic`; and an object faking the `Uint8Array` tag, passed as the
+  seed to `ExtendedKey.fromSeed` or as the hash to `signHash`. Nothing accepted
+  became refused, or the reverse. These gaps are not closed here.
+
+### Changed
+
+- **`@noble/curves`, `@noble/hashes` and `@scure/bip39` move to 2.4.0.** From
+  1.9.7, 1.8.0 and 1.6.0, each at `^2.4.0`. `@scure/base` leaves the tree, since
+  `@scure/bip39` inlined it in 2.3.0, so a consumer installs three packages, one
+  copy of each. Both `@noble/curves` and `@scure/bip39` pin `@noble/hashes` at
+  exactly 2.4.0, though, so a later 2.4.x of `@noble/hashes` published before
+  they move would add a second copy to a fresh install. Most of the source
+  change is mechanical: 2.x exports only `.js` subpaths
+  (`@noble/hashes/ripemd160` is now `legacy.js`, `hmac` and `sha512` are
+  `hmac.js` and `sha2.js`), `ProjectivePoint` and `ExtendedPoint` became
+  `Point`, bytes are decoded with `fromBytes` because `fromHex` now takes only
+  hex strings, `Signature.fromDER`, `toDERRawBytes` and `toCompactRawBytes`
+  became `fromBytes(…, "der")`, `toBytes("der")` and `toBytes("compact")`, and
+  the curve orders come from `Point.Fn.ORDER` and `Point.CURVE().n`. A
+  non-English wordlist imported from `@scure/bip39` 2.x needs the `.js` path as
+  well: `@scure/bip39/wordlists/spanish.js`.
+- **`@noble` 2.x signs the wrong message unless told not to.** `sign` and
+  `verify` now run SHA-256 over the message by default, and `sign` returns the
+  64-byte compact form. Left at the defaults, `signHash` would produce a
+  well-formed signature over `sha256(sighash)`, which dcrd rejects, and
+  `verifyHash` would answer `false` for every valid signature. `signHash` passes
+  `prehash: false` and `format: "der"` and `verifyHash` passes `prehash: false`,
+  and each option is pinned by the suite: deleting `prehash: false` from signing
+  fails 9 tests, `format: "der"` 11, and `prehash: false` from verification 7.
+  Ed25519 decoding keeps its ZIP-215 flag, whose removal fails 2.
+- **`isValidPublicKey`'s byte check is now redundant, and stays.** `@noble` 2.x
+  refuses a hex-string key itself, so deleting the check leaves the suite green;
+  it is kept, and commented as a backstop against that changing, alongside
+  `verifyHash`'s canonical-DER re-encode. `verifyHash`'s own byte check on the
+  key still decides: 2.x refuses the string inside the `try`, where it would
+  become a quiet `false` rather than `invalid-argument`, and deleting the check
+  fails a test. `ExtendedKey.fromSeed`'s string-seed guard still decides too,
+  now against a bare `TypeError` where 1.x UTF-8-encoded the string.
+- **TypeScript 6.0.3, not 7.** vitest and `@vitest/coverage-v8` go from 3.2.7 to
+  5.0.3, `@types/node` from 22 to 24 to match the floor, and `tsup` to `^8.5.1`,
+  the version already installed and still the latest. TypeScript moves from
+  5.9.3 to 6.0.3 and stops there: 7.0 ships no JavaScript compiler API, tsup
+  8.5.1's declaration build calls it through `rollup-plugin-dts`, and with 7.0.2
+  installed `npm run build` fails with `Cannot read properties of undefined
+  (reading 'useCaseSensitiveFileNames')` and writes no complete `dist`. 6.0.3 is
+  the newest TypeScript that has the API; the source does typecheck cleanly
+  under 7.0.2. TypeScript 6 needed two configuration changes. `tsconfig.json`
+  names `"types": ["node"]`, because 6 defaults `types` to `[]` and the Node
+  globals and `node:*` modules otherwise fail to resolve (21 errors). And tsup's
+  declaration build sets `ignoreDeprecations: "6.0"`, because tsup always
+  injects `baseUrl: "."`, which TypeScript 6 fails as deprecated (TS5101); the
+  setting lives in `tsup.config.ts` so that `npm run typecheck` still reports
+  deprecations in the project's own configuration.
+- **The vite override is gone.** It pinned vite to 6.x because vite 7 needs Node
+  20.19, which would have dropped the Node 18 that `engines` promised. With the
+  floor at 24 it has no reason to exist, and vite now resolves to 8.3.1 through
+  vitest 5. One low-severity, dev-only advisory remains: esbuild 0.27.7
+  (GHSA-g7r4-m6w7-qqqr, its Windows dev server), which tsup 8.5.1 pins at
+  `^0.27.0`, so fixing it would take a new override. The production audit that
+  gates CI and releases is clean.
+- **Coverage figures moved; the thresholds did not.** Under vitest 5 the suite
+  reports 97.78% statements, 95.76% branches, 99.39% functions and 99.57% lines,
+  against 99.26%, 96.02%, 100% and 99.26% under vitest 3.2.7, with thresholds
+  still at 95/88/95/95. The difference is the AST-aware remapping vitest uses
+  from 4 on, counting differently rather than coverage being lost: vitest 3 with
+  `experimentalAstAwareRemapping` reproduces the new counts. The one uncovered
+  function, an error formatter in `hd.ts` for an unknown version, was not
+  executed under 3.2.7 either.
+- **Slower key derivation and signing, faster verification, larger bundles.**
+  Measured on the underlying `@noble` calls on one machine: `getPublicKey` is
+  1.58x slower, the BIP32 public tweak 1.54x and DER signing 1.22x, while
+  verification is 1.24x faster. Minified bundles of this library come out 5–14
+  KB larger, depending on what is imported.
+- **The single-version CI jobs run on Node 26.** The coverage and package jobs
+  and the release workflow move from 22 to 26, alongside the test matrix
+  described under Breaking. Separately, the workflow actions moved from majors
+  that declared the Node 20 runtime to `checkout`, `setup-node` and `setup-go`
+  v7.
+- **vectorgen's dcrd modules are current, and the vectors did not move.**
+  `dcrd/wire` goes from v1.7.1 to v1.7.5 and `dcrec/secp256k1/v4` from v4.4.0 to
+  v4.4.1, with the indirect `golang.org/x/crypto` v0.33.0 to v0.57.0, `x/sys`
+  v0.30.0 to v0.48.0, `klauspost/cpuid/v2` v2.0.9 to v2.4.0 and
+  `lukechampine.com/blake3` v1.3.0 to v1.4.1; every other dcrd module was
+  already at its latest. The regenerated `test/fixtures/dcrd-vectors.json` is
+  byte-identical to the committed one, over two runs and from a built binary
+  confirmed to link the new versions. The `go` directive moves from 1.23 to
+  1.26.0 because `x/crypto` v0.57.0 and `x/sys` v0.48.0 declare it, so building
+  vectorgen now takes Go 1.26; CI's `go-version: stable` already satisfies it.
+  `github.com/agl/ed25519` cannot move: its newest commit deletes the code, and
+  dcrd's `edwards/v2` still imports it.
+
+### How this was verified
+
+- 176 tests pass on Node 26.10.0: the 172 from 0.3.0, with every assertion and
+  expected value unchanged and only import paths, `@noble` API spellings and
+  comments edited, except that the message-hygiene test gained a case for the
+  repeated-word message; plus one test each for the surrogate, wordlist-entry
+  and repeated-word guards, and one for public derivation when the CSPRNG fails
+  after import. Typecheck, the coverage thresholds, the both-format entry-point
+  check, `npm pack --dry-run` (the same 11 files) and the production audit pass.
+- **A differential run against the published 0.3.0.** 501,918 cases over 13
+  areas — addresses, hashing and base58, BIP39 and BIP39 seeds, the byte reader
+  and writer, HD keys, keys, scripts, signature hashes, signing, transactions,
+  WIF, and a malformed-argument battery over 88 entry points — each through the
+  0.3.0 ESM and CJS builds and the new ESM and CJS builds, on two Node 26 builds
+  with identical results. Exports are identical: 95 names, with the same types
+  and shapes. Output is byte-identical everywhere but the 9,639 cases the new
+  surrogate, wordlist-entry and repeated-word guards refuse, and in each of
+  those the new build throws exactly the documented `DcrError` code.
+  Every dcrd, BIP39 and Node-PBKDF2 anchor passes in both builds, every accepted
+  seed was checked against Node's native PBKDF2, and ESM and CJS agree on a
+  further 50,217 cases.
+- **Mutation.** Each new guard and each load-bearing `@noble` option was deleted
+  in a scratch copy and fails at least one test; `isValidPublicKey`'s byte check
+  survives, as described above.
+- **Node 24 was not run locally**, only 26, so 24 rests on the CI matrix.
+
 ## 0.3.0 — 2026-09-08
 
 A second automated review pass, and the first whose findings were reproduced by

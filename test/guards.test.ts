@@ -4,6 +4,7 @@ import { MAX_ADDRESS_LENGTH, decodeAddress, isValidAddress } from "../src/addres
 import { MAX_WIF_LENGTH, decodeWif, encodeWif, SignatureType } from "../src/wif.js";
 import { base58Encode, checkEncode, maxBase58Length } from "../src/base58.js";
 import {
+  englishWordlist,
   entropyToMnemonic,
   generateMnemonic,
   mnemonicToEntropy,
@@ -11,8 +12,11 @@ import {
   mnemonicToSeed,
   validateMnemonic,
 } from "../src/bip39.js";
-import { wordlist as spanish } from "@scure/bip39/wordlists/spanish";
-import { mnemonicToSeedSync as scureMnemonicToSeedSync } from "@scure/bip39";
+import { wordlist as spanish } from "@scure/bip39/wordlists/spanish.js";
+import {
+  mnemonicToEntropy as scureMnemonicToEntropy,
+  mnemonicToSeedSync as scureMnemonicToSeedSync,
+} from "@scure/bip39";
 import { networks } from "../src/networks.js";
 import {
   addressToScript,
@@ -185,8 +189,9 @@ describe("verifyHash is strictly DER and low-S", () => {
   });
 
   test("rejects the 64-byte compact encoding", () => {
-    // @noble's verify() falls back from DER to compact r||s, but dcrd's engine
-    // requires DER — so accepting compact would pass locally and fail consensus.
+    // @noble's verify() fell back from DER to compact r||s at 1.x, and decodes
+    // compact by default at 2.x, but dcrd's engine requires DER — so accepting
+    // compact would pass locally and fail consensus.
     const rLen = der[3]!;
     const r = der.subarray(4, 4 + rLen);
     const sLen = der[5 + rLen]!;
@@ -299,7 +304,7 @@ describe("mnemonicToMasterKey validates the phrase", () => {
 });
 
 describe("every private-key entry point rejects an unusable key", () => {
-  // `@noble` checks the same two conditions, but throws its own plain Error — so
+  // `@noble` checks the same two conditions, but throws its own untyped error — so
   // without the guard a zeroed or wrong-length key buffer escapes the contract
   // and `hasErrorCode` cannot classify the one key mistake worth classifying.
   // dcrd is no help here: `PrivKeyFromBytes` cannot fail, so signing with a zero
@@ -474,10 +479,12 @@ describe("length alone does not make something a byte array", () => {
     }
 
     // Those shapes are refused by `@noble` on their own, so they do not exercise
-    // isValidPublicKey's own guard. The value that does is a hex *string* of a
-    // real key, which `fromHex` accepts: the predicate attested to a key the
-    // caller was not holding as bytes, and `verifyHash` took the same string.
-    // Its two siblings in that file had the check; this one did not.
+    // isValidPublicKey's own guard. The value that did is a hex *string* of a
+    // real key, which 1.x's `fromHex` accepted: the predicate attested to a key
+    // the caller was not holding as bytes, and `verifyHash` took the same string.
+    // Its two siblings in that file had the check; this one did not. 2.x's
+    // `fromBytes` refuses the string too, so the guard is deliberately redundant
+    // there and this pins the answer rather than the line that gives it.
     const realKey = publicKeyFromPrivate(priv);
     expect(isValidPublicKey(realKey), "precondition: the bytes are a key").toBe(true);
     expect(isValidPublicKey(bytesToHex(realKey) as unknown as Uint8Array), "hex string").toBe(
@@ -546,9 +553,9 @@ describe("the signature hash must be exactly 32 bytes", () => {
 });
 
 describe("the mnemonic wrappers keep their own errors", () => {
-  // @scure throws plain Error/TypeError with messages that vary by case — an
-  // unknown word inlines the entire 2048-word list — so these are wrapped rather
-  // than matched on.
+  // @scure throws untyped errors with messages that vary by case — for an
+  // unknown word 1.x inlined the entire 2048-word list and 2.x echoes the word
+  // as-is — so these are wrapped rather than matched on.
   const phrase = generateMnemonic(128);
 
   test("strength, entropy size and wordlist size are rejected with their own codes", () => {
@@ -684,6 +691,58 @@ describe("the mnemonic wrappers keep their own errors", () => {
     // Round-trip still works, so the wrappers are not swallowing valid input.
     expect(entropyToMnemonic(mnemonicToEntropy(phrase))).toBe(phrase);
   });
+
+  test("an unpaired surrogate is a typed fault, not @scure's bare TypeError", () => {
+    // A string holding half a UTF-16 surrogate pair has no UTF-8 encoding. @scure
+    // 1.x encoded each half as U+FFFD, so "\uD800", "\uDBFF" and "\uFFFD" keyed
+    // one seed; 2.x refuses the string inside its own `nfkd`, as a bare
+    // TypeError. The phrase is invalid-mnemonic, which is what the checksummed
+    // paths already report for it; the passphrase is an argument fault.
+    const twelve = Array(12).fill("abandon").join(" ");
+    for (const lone of ["\uD800", "\uDBFF", "\uDC00", "\uDFFF", "\uDE00\uD83D"]) {
+      const label = JSON.stringify(lone);
+      // Precondition: without the guards these reach @scure, which throws
+      // something that is not a DcrError.
+      expect(() => scureMnemonicToSeedSync(twelve + lone), `@scure phrase ${label}`).toThrow(
+        TypeError,
+      );
+      expect(() => scureMnemonicToSeedSync(twelve, lone), `@scure passphrase ${label}`).toThrow(
+        TypeError,
+      );
+
+      expect(errorCode(() => mnemonicToSeed(twelve + lone)), `seed phrase ${label}`).toBe(
+        "invalid-mnemonic",
+      );
+      expect(errorCode(() => mnemonicToSeed(lone + twelve)), `seed phrase ${label} first`).toBe(
+        "invalid-mnemonic",
+      );
+      expect(errorCode(() => mnemonicToSeed(phrase, lone)), `seed passphrase ${label}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => mnemonicToMasterKey(phrase, networks.mainnet, "x" + lone)),
+        `masterKey passphrase ${label}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => mnemonicToMasterKey(phrase + lone, networks.mainnet)),
+        `masterKey phrase ${label}`,
+      ).toBe("invalid-mnemonic");
+      expect(errorCode(() => mnemonicToEntropy(phrase + lone)), `entropy ${label}`).toBe(
+        "invalid-mnemonic",
+      );
+      expect(validateMnemonic(phrase + lone), `validate ${label}`).toBe(false);
+    }
+    // A *paired* surrogate is well-formed: still a passphrase, still a word, and
+    // still the bytes @scure derives.
+    const key = "\uD83D\uDD11";
+    expect(bytesToHex(mnemonicToSeed(phrase, key))).toBe(
+      bytesToHex(scureMnemonicToSeedSync(phrase, key)),
+    );
+    const withPair = key + " " + Array(11).fill("abandon").join(" ");
+    expect(bytesToHex(mnemonicToSeed(withPair))).toBe(
+      bytesToHex(scureMnemonicToSeedSync(withPair)),
+    );
+  });
 });
 
 describe("typed errors", () => {
@@ -767,6 +826,11 @@ describe("typed errors", () => {
       ["calcSignatureHash index", () => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), hostile as unknown as number), true],
       ["assertSignableSigHashType", () => assertSignableSigHashType(hostile as unknown as number), true],
       ["generateMnemonic", () => generateMnemonic(hostile as unknown as number), true],
+      ["wordlist repeated entry", () => {
+        const list = [...englishWordlist];
+        list[0] = list[1] = INJ + huge;
+        return validateMnemonic("x", list);
+      }, false],
       ["dcrToAtoms", () => dcrToAtoms(INJ), false],
       ["dcrToAtoms long", () => dcrToAtoms(huge + "x"), false],
       ["payToPubKeyHashAltScript sigType", () => payToPubKeyHashAltScript(pkh, hostile as unknown as 1), true],
@@ -914,9 +978,9 @@ describe("a wrong shape must not be allowed to answer", () => {
 
   test("fromSeed refuses a seed that is not bytes, however long it is", () => {
     // The worst of these: a 64-character hex seed sits inside the 16..64 window,
-    // and @noble UTF-8-encodes a string before its own byte check runs, so this
-    // did not fail — it returned a complete, valid, signable master key derived
-    // from the ASCII text of the seed.
+    // and @noble 1.x UTF-8-encoded a string before its own byte check ran, so
+    // this did not fail — it returned a complete, valid, signable master key
+    // derived from the ASCII text of the seed. 2.x throws, but a bare TypeError.
     const seed = new Uint8Array(32).fill(3);
     const asHex = bytesToHex(seed);
     for (const [name, v] of [
@@ -1108,10 +1172,11 @@ describe("a wrong shape must not be allowed to answer", () => {
   });
 
   test("a passphrase is a string, or it is a fault — never String(v)", () => {
-    // @scure's salt is "mnemonic" + passphrase, a concatenation that stringifies
-    // whatever it is handed, so null silently meant the passphrase "null" and
-    // mnemonicToMasterKey silently returned a different wallet. `?? null` is
-    // ordinary JavaScript and a NULL database column is the ordinary way there.
+    // @scure 1.x's salt was "mnemonic" + passphrase, a concatenation that
+    // stringified whatever it was handed, so null silently meant the passphrase
+    // "null" and mnemonicToMasterKey silently returned a different wallet.
+    // `?? null` is ordinary JavaScript and a NULL database column is the ordinary
+    // way there. 2.x refuses a non-string itself, but as a bare TypeError.
     const phrase = generateMnemonic(128);
     for (const [name, v] of wrongShapes) {
       if (typeof v === "string") continue; // "" and " " are passphrases, and stay ones
@@ -1440,9 +1505,151 @@ describe("everything thrown is still a DcrError, including from the new guards",
     expect(validateMnemonic(phrase)).toBe(true);
   });
 
+  test("a wordlist entry that is not a well-formed string is an argument fault", () => {
+    // @scure 2.x checks every entry, but throws a bare TypeError out of
+    // entropyToMnemonic and generateMnemonic, and inside validateMnemonic and
+    // mnemonicToEntropy it catches its own throw, so a wordlist fault came out
+    // as `false` and invalid-mnemonic, blaming the phrase. A non-string entry
+    // escaped the first two as a bare error under 1.x as well.
+    const lone = [...englishWordlist];
+    lone[2047] = "zoo\uD800";
+    const numeric: unknown[] = [...englishWordlist];
+    numeric[5] = 42;
+    for (const [name, list] of [
+      ["unpaired surrogate", lone],
+      ["non-string", numeric],
+    ] as Array<[string, string[]]>) {
+      expect(errorCode(() => generateMnemonic(128, list)), `generateMnemonic ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => entropyToMnemonic(new Uint8Array(16), list)),
+        `entropyToMnemonic ${name}`,
+      ).toBe("invalid-argument");
+      expect(errorCode(() => validateMnemonic(phrase, list)), `validateMnemonic ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => mnemonicToEntropy(phrase, list)), `mnemonicToEntropy ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => mnemonicToMasterKey(phrase, networks.mainnet, "", list)),
+        `mnemonicToMasterKey ${name}`,
+      ).toBe("invalid-argument");
+    }
+    // A well-formed copy of the list is still a list.
+    expect(validateMnemonic(phrase, [...englishWordlist])).toBe(true);
+    expect(entropyToMnemonic(new Uint8Array(16), [...englishWordlist])).toBe(
+      entropyToMnemonic(new Uint8Array(16)),
+    );
+  });
+
+  test("a wordlist that holds a word twice is an argument fault", () => {
+    // A repeated entry gives a phrase word two readings, and @scure checks for
+    // it in neither version: 1.x decoded through a Map built from the list, so
+    // the word meant its last index, and 2.x uses `indexOf`, its first. "laptop"
+    // is English index 1000; this list holds it at 5 as well.
+    const dup = [...englishWordlist];
+    dup[5] = englishWordlist[1000]!;
+    const ends = [...englishWordlist];
+    ends[2047] = englishWordlist[0]!;
+    // The English phrase for this entropy ends in "laptop", and both readings of
+    // that word pass the checksum.
+    const laptop = "animal abandon abandon abandon abandon code abandon abandon abandon abandon abandon laptop";
+    expect(entropyToMnemonic(hexToBytes("090000000000005a000000000000003e"))).toBe(laptop);
+    expect(dup[5], "precondition: the word is at both positions").toBe(dup[1000]);
+    // Precondition: @scure 2.x takes the list, reads "laptop" as index 5, and
+    // returns different entropy without complaint. 0.3.0, on @scure 1.6.0,
+    // returned the ...3e reading for the same phrase and list.
+    expect(bytesToHex(scureMnemonicToEntropy(laptop, dup)), "@scure 2.x reading").toBe(
+      "090000000000005a0000000000000000",
+    );
+    expect(bytesToHex(mnemonicToEntropy(laptop)), "the English reading").toBe(
+      "090000000000005a000000000000003e",
+    );
+
+    for (const [name, list] of [
+      ["repeat in the middle", dup],
+      ["repeat at the ends", ends],
+      ["repeat, frozen", Object.freeze([...dup])],
+    ] as Array<[string, readonly string[]]>) {
+      expect(errorCode(() => generateMnemonic(128, list)), `generateMnemonic ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => entropyToMnemonic(new Uint8Array(16), list)),
+        `entropyToMnemonic ${name}`,
+      ).toBe("invalid-argument");
+      for (const p of [phrase, laptop]) {
+        expect(errorCode(() => validateMnemonic(p, list)), `validateMnemonic ${name}`).toBe(
+          "invalid-argument",
+        );
+        expect(errorCode(() => mnemonicToEntropy(p, list)), `mnemonicToEntropy ${name}`).toBe(
+          "invalid-argument",
+        );
+        expect(
+          errorCode(() => mnemonicToMasterKey(p, networks.mainnet, "", list)),
+          `mnemonicToMasterKey ${name}`,
+        ).toBe("invalid-argument");
+      }
+    }
+
+    // The message names both positions, so the list can be fixed.
+    let message = "";
+    try {
+      validateMnemonic(laptop, dup);
+    } catch (e) {
+      message = (e as DcrError).message;
+    }
+    expect(message).toBe('validateMnemonic: wordlist entries 5 and 1000 are both "laptop"');
+
+    // A list that passed once is checked again after it is edited. Only the
+    // verdict on a list that cannot change is remembered.
+    const editable = [...englishWordlist];
+    expect(validateMnemonic(laptop, editable)).toBe(true);
+    editable[5] = editable[1000]!;
+    expect(errorCode(() => validateMnemonic(laptop, editable)), "edited after a pass").toBe(
+      "invalid-argument",
+    );
+    const frozen = Object.freeze([...englishWordlist]);
+    expect(validateMnemonic(laptop, frozen)).toBe(true);
+    expect(validateMnemonic(laptop, frozen), "a frozen list passes again").toBe(true);
+
+    // Frozen is not enough on its own. A getter entry can answer differently on
+    // each read, so a frozen list holding one is checked on every call.
+    let repeat = false;
+    const getter = [...englishWordlist];
+    Object.defineProperty(getter, 5, {
+      get: () => (repeat ? englishWordlist[1000]! : englishWordlist[5]!),
+      enumerable: true,
+    });
+    Object.freeze(getter);
+    expect(validateMnemonic(laptop, getter), "a frozen list with a getter entry").toBe(true);
+    repeat = true;
+    expect(errorCode(() => validateMnemonic(laptop, getter)), "the getter now repeats a word").toBe(
+      "invalid-argument",
+    );
+    // Nor is a hole: it reads through to Array.prototype, which stays writable.
+    const holed = [...englishWordlist];
+    delete holed[5];
+    Object.freeze(holed);
+    const proto = Array.prototype as unknown as Record<number, string>;
+    try {
+      proto[5] = englishWordlist[5]!;
+      expect(validateMnemonic(laptop, holed), "a frozen list with a hole").toBe(true);
+      proto[5] = englishWordlist[1000]!;
+      expect(errorCode(() => validateMnemonic(laptop, holed)), "the hole now repeats a word").toBe(
+        "invalid-argument",
+      );
+    } finally {
+      delete proto[5];
+    }
+  });
+
   test("verifyHash holds the same line its predicate does", () => {
-    // `@noble`'s verify accepts a hex string as the key, so this answered `true`
-    // for a value `isValidPublicKey` answers `false` for.
+    // `@noble` 1.x's verify accepted a hex string as the key, so this answered
+    // `true` for a value `isValidPublicKey` answers `false` for. 2.x refuses it,
+    // but inside verifyHash's try, where it would have become a quiet `false`.
     const priv = new Uint8Array(32).fill(3);
     const pub = publicKeyFromPrivate(priv);
     const h = new Uint8Array(32).fill(9);
@@ -1457,6 +1664,59 @@ describe("everything thrown is still a DcrError, including from the new guards",
       expect(errorCode(() => verifyHash(h, sig, v as Uint8Array)), `verifyHash ${name}`)
         .toBe("invalid-argument");
       expect(isValidPublicKey(v as Uint8Array), `isValidPublicKey ${name}`).toBe(false);
+    }
+  });
+});
+
+describe("a CSPRNG that breaks after import is not reported as an invalid child", () => {
+  // `@noble/curves` 2.x blinds every multiplication of the base point with fresh
+  // bytes from `crypto.getRandomValues`. Public derivation used to catch
+  // whatever its multiply threw and answer "invalid child", so with the CSPRNG
+  // broken every index threw `invalid-child` — whose advice is to retry the
+  // next index — and a watch-only wallet following dcrd's skip-on-
+  // `ErrInvalidChild` rule walked index after index. SECURITY.md says these
+  // calls throw `@noble`'s own error instead; this holds derive to that.
+  test("neutered derive surfaces the failure itself", () => {
+    const master = ExtendedKey.fromSeed(new Uint8Array(32).fill(1), networks.mainnet);
+    const pubStr = master.derive(hardened(0)).neuter().toString();
+    const expected = [0, 1, 2].map((i) => ExtendedKey.fromString(pubStr).derive(i).toString());
+
+    const cr = globalThis.crypto;
+    const own = Object.getOwnPropertyDescriptor(cr, "getRandomValues");
+    const thrown = new Error("stubbed CSPRNG failure");
+    const failures: Array<[string, (a: Uint8Array) => Uint8Array]> = [
+      ["throws", () => {
+        throw thrown;
+      }],
+      // Hands back fewer bytes than were asked for.
+      ["short", (a) => a.subarray(0, a.length - 1)],
+    ];
+    for (const [mode, stub] of failures) {
+      // Parsed fresh, so the first derive below also decompresses the point
+      // while the CSPRNG is broken, and must not cache anything bad.
+      const pub = ExtendedKey.fromString(pubStr);
+      cr.getRandomValues = stub as typeof cr.getRandomValues;
+      const caught: unknown[] = [];
+      try {
+        for (const i of [0, 1, 2]) {
+          try {
+            pub.derive(i);
+            caught.push(undefined);
+          } catch (e) {
+            caught.push(e);
+          }
+        }
+      } finally {
+        if (own) Object.defineProperty(cr, "getRandomValues", own);
+        else delete (cr as { getRandomValues?: unknown }).getRandomValues;
+      }
+      caught.forEach((e, i) => {
+        expect(e, `${mode} derive(${i}) threw`).toBeInstanceOf(Error);
+        expect(hasErrorCode(e, "invalid-child"), `${mode} derive(${i}) is not invalid-child`).toBe(false);
+        if (mode === "throws") expect(e, `${mode} derive(${i}) is the CSPRNG's own error`).toBe(thrown);
+      });
+      // Non-vacuous: with the CSPRNG back, the same key derives what it should.
+      expect([0, 1, 2].map((i) => pub.derive(i).toString()), `${mode} after restore`).toEqual(expected);
     }
   });
 });

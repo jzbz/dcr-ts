@@ -19,7 +19,10 @@ cd vectorgen
 go run . > ../test/fixtures/dcrd-vectors.json
 ```
 
-Requires Go and network access to fetch the dcrd modules (pinned in `go.sum`).
+Requires Go 1.26 or newer — `go.mod` declares it because `golang.org/x/crypto`
+and `golang.org/x/sys` do — and network access to fetch the dcrd modules (pinned
+in `go.sum`). An older `go` command from 1.21 on downloads a 1.26 toolchain by
+itself unless `GOTOOLCHAIN=local` is set.
 The generated `test/fixtures/dcrd-vectors.json` is committed, so running the
 TypeScript test suite does **not** require Go.
 

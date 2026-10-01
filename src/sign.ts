@@ -5,7 +5,7 @@
  * exactly — the same key and signature hash produce byte-identical DER. The
  * signature script for a P2PKH input is `<DER-sig ‖ hashType> <pubkey>`.
  */
-import { secp256k1 } from "@noble/curves/secp256k1";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { err } from "./errors.js";
 import { isBytes, typeName } from "./bytes.js";
 import { assertPrivateKey, publicKeyFromPrivate } from "./keys.js";
@@ -50,18 +50,23 @@ function assertHash32(hash: Uint8Array, who: string): void {
 export function signHash(hash: Uint8Array, privateKey: Uint8Array): Uint8Array {
   assertHash32(hash, "signHash");
   assertPrivateKey(privateKey, "signHash");
-  const sig = secp256k1.sign(hash, privateKey, { lowS: true });
-  return sig.toDERRawBytes();
+  // `prehash: false` is load-bearing: `@noble` 2.x defaults to running SHA-256
+  // over the message first, so without it this signs `sha256(hash)` — a
+  // valid-looking signature over the wrong message, which dcrd rejects. So is
+  // `format: "der"`, since the default is the 64-byte compact form. `lowS: true`
+  // is the default as well, and is stated because dcrd's engine requires it.
+  return secp256k1.sign(hash, privateKey, { prehash: false, lowS: true, format: "der" });
 }
 
 /**
  * Verify a **DER** signature over a 32-byte hash against a public key.
  *
- * Strictly DER, and low-S. `@noble`'s `verify` falls back to the 64-byte compact
- * `r ‖ s` encoding when DER parsing fails, so without parsing the DER ourselves
- * first this would accept a signature encoding dcrd's script engine rejects — a
- * co-signer or hardware device emitting compact signatures would pass local
- * validation and then fail consensus.
+ * Strictly DER, and low-S. `@noble`'s `verify` does not hold that line itself:
+ * 1.x fell back to the 64-byte compact `r ‖ s` encoding when DER parsing failed,
+ * and 2.x decodes compact unless told otherwise. So without parsing the DER
+ * ourselves first this would accept a signature encoding dcrd's script engine
+ * rejects — a co-signer or hardware device emitting compact signatures would
+ * pass local validation and then fail consensus.
  */
 export function verifyHash(
   hash: Uint8Array,
@@ -73,27 +78,29 @@ export function verifyHash(
   // one case that matters — a 31-byte hash verifies against a signature over its
   // zero-padded 32-byte form, so `true` here would attest to the wrong message.
   assertHash32(hash, "verifyHash");
-  // `@noble`'s verify accepts a hex *string* as the key, so this attested to a
-  // key the caller was not holding as bytes — and answered `true` for a value
-  // `isValidPublicKey` answers `false` for. Thrown rather than returned as
-  // `false` for the same reason the hash is: a wrong-typed key is a caller bug,
-  // not a failed verification.
+  // `@noble` 1.x's verify accepted a hex *string* as the key, so this attested
+  // to a key the caller was not holding as bytes — and answered `true` for a
+  // value `isValidPublicKey` answers `false` for. 2.x refuses the string itself,
+  // but inside the `try` below, where it would turn into a quiet `false`. Thrown
+  // rather than returned as `false` for the same reason the hash is: a
+  // wrong-typed key is a caller bug, not a failed verification.
   if (!isBytes(publicKey)) {
     throw err("invalid-argument", "verifyHash", `public key must be a Uint8Array, got ${typeName(publicKey)}`);
   }
   try {
-    const sig = secp256k1.Signature.fromDER(derSignature);
+    const sig = secp256k1.Signature.fromBytes(derSignature, "der");
     // Require the *canonical* DER encoding, matching dcrd's
     // IsStrictSignatureEncoding: re-encoding a parsed signature is canonical, so
     // any padding or non-minimal length in the input shows up as a mismatch.
-    // Also deliberately redundant at `@noble` 1.9.7: its `fromDER` already
-    // rejects unnecessary leading zeros, long-form and indefinite lengths, and
-    // trailing bytes, so no input reaching here re-encodes differently — this
-    // comparison has no test that can kill it in isolation. It is kept as the
-    // backstop for exactly that dependency behaviour changing, since dcrd's
-    // `IsStrictSignatureEncoding` is a consensus rule and a loosened parser
-    // upstream would silently make this library accept signatures dcrd rejects.
-    const canonical = sig.toDERRawBytes();
+    // Also deliberately redundant at `@noble` 1.9.7 and 2.4.0: their DER parsers
+    // (`fromDER`, now `fromBytes(…, "der")`) already reject unnecessary leading
+    // zeros, long-form and indefinite lengths, and trailing bytes, so no input
+    // reaching here re-encodes differently — this comparison has no test that
+    // can kill it in isolation. It is kept as the backstop for exactly that
+    // dependency behaviour changing, since dcrd's `IsStrictSignatureEncoding` is
+    // a consensus rule and a loosened parser upstream would silently make this
+    // library accept signatures dcrd rejects.
+    const canonical = sig.toBytes("der");
     if (canonical.length !== derSignature.length) return false;
     for (let i = 0; i < canonical.length; i++) {
       if (canonical[i] !== derSignature[i]) return false;
@@ -103,9 +110,10 @@ export function verifyHash(
     // visible at the point the signature is inspected rather than buried in an
     // options object, and so removing the option does not silently drop it.
     if (sig.hasHighS()) return false;
-    // Verify from the unambiguous 64-byte form; passing bytes back in would let
-    // noble re-guess the encoding.
-    return secp256k1.verify(sig.toCompactRawBytes(), hash, publicKey, { lowS: true });
+    // Verify from the parsed signature's 64-byte compact form, the encoding
+    // `verify` decodes by default. `prehash: false` for the reason it is on
+    // `signHash`: without it every valid signature answers `false`.
+    return secp256k1.verify(sig.toBytes("compact"), hash, publicKey, { prehash: false, lowS: true });
   } catch {
     return false;
   }

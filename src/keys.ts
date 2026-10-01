@@ -7,26 +7,26 @@
  */
 import { err } from "./errors.js";
 import { isBytes, typeName } from "./bytes.js";
-import { secp256k1 } from "@noble/curves/secp256k1";
-import { ed25519 } from "@noble/curves/ed25519";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { ed25519 } from "@noble/curves/ed25519.js";
 
 /** The secp256k1 group order. */
-export const CURVE_ORDER: bigint = secp256k1.CURVE.n;
+export const CURVE_ORDER: bigint = secp256k1.Point.Fn.ORDER;
 
 /**
  * The Ed25519 group order, 2^252 + 27742317777372353535851937790883648493.
  *
- * Written out rather than read from `ed25519.CURVE.n` so that a consumer who
- * never touches the Ed25519 suite does not carry the curve. Reading the curve
- * object evaluates at module scope, which anchors `@noble/curves`' `ed25519`
- * and `edwards` modules — about 27 KB — into every bundle that reaches `wif.ts`,
- * even though the only consumer is `assertWifScalar`, which returns early for
- * both secp256k1 suites. No bundler can prove that branch dead, so the eager
- * read is the only thing available to remove; deferring it behind a lazy getter
- * does not help, because `assertWifScalar` itself is always reachable.
+ * Written out rather than read from `ed25519.Point.CURVE().n` so that a consumer
+ * who never touches the Ed25519 suite does not carry the curve. Reading the
+ * curve object evaluates at module scope, which anchors `@noble/curves`'
+ * `ed25519` and `edwards` modules — about 27 KB — into every bundle that reaches
+ * `wif.ts`, even though the only consumer is `assertWifScalar`, which returns
+ * early for both secp256k1 suites. No bundler can prove that branch dead, so the
+ * eager read is the only thing available to remove; deferring it behind a lazy
+ * getter does not help, because `assertWifScalar` itself is always reachable.
  *
- * `encoding.test.ts` asserts this equals `ed25519.CURVE.n`, so the value stays
- * tied to the audited source without the module graph depending on it.
+ * `encoding.test.ts` asserts this equals `ed25519.Point.CURVE().n`, so the value
+ * stays tied to the audited source without the module graph depending on it.
  */
 export const ED25519_CURVE_ORDER: bigint = 2n ** 252n + 27742317777372353535851937790883648493n;
 
@@ -45,8 +45,8 @@ export function isValidPrivateKey(key: Uint8Array): boolean {
  * Throw unless `key` is a usable secp256k1 private scalar.
  *
  * Everything that signs, or turns a private key into a public one, goes through
- * this. `@noble` checks the same two conditions itself but throws its own plain
- * `Error`, which escapes the typed-error contract — a caller branching on
+ * this. `@noble` checks the same two conditions itself but throws its own
+ * untyped `Error`, which escapes the typed-error contract — a caller branching on
  * `hasErrorCode` cannot classify a zeroed or wrong-length key buffer, which is
  * exactly the mistake worth classifying.
  *
@@ -76,12 +76,15 @@ export function publicKeyFromPrivate(privateKey: Uint8Array, compressed = true):
 /** True when `key` is a valid serialized secp256k1 point (compressed or not). */
 export function isValidPublicKey(key: Uint8Array): boolean {
   // `isBytes` first, for the reason its two siblings in this file record:
-  // `@noble`'s `fromHex` also accepts a hex *string*, so without this the
+  // `@noble` 1.x's `fromHex` also accepted a hex *string*, so without this the
   // predicate answered `true` for a 66-character string — attesting to a key the
   // caller does not hold as bytes — and `verifyHash` accepted the same string.
+  // Deliberately redundant at `@noble` 2.x, whose `fromBytes` refuses a string
+  // itself, and kept like the backstops in `verifyHash`: it is the line that
+  // holds if that dependency behaviour changes again.
   if (!isBytes(key)) return false;
   try {
-    secp256k1.ProjectivePoint.fromHex(key);
+    secp256k1.Point.fromBytes(key);
     return true;
   } catch {
     return false;
@@ -108,7 +111,7 @@ export function isValidEd25519PublicKey(key: Uint8Array): boolean {
     // 0..p-1 happens on the way back out, so the `Y < P` check in `ParsePubKey`
     // can never fire. `@noble` defaults to the stricter RFC 8032 range, which
     // rejects 23 encodings dcrd accepts.
-    const point = ed25519.ExtendedPoint.fromHex(key, true);
+    const point = ed25519.Point.fromBytes(key, true);
     // The one thing dcrd does reject: X = 0 with the sign bit set. Its sign
     // fix-up is `x.Sub(curve.P, x)`, which for X = 0 yields exactly P and then
     // trips the `X < P` check. `@noble` applies the same rule, but only when
@@ -232,7 +235,7 @@ export function privateKeyTweakAdd(kPar: Uint8Array, il: Uint8Array): Uint8Array
  * Deliberately *not* re-exported from the package root: it is `@noble`'s type, and
  * pinning the public API to a dependency's internals is not worth the 1.4x.
  */
-export type PublicKeyPoint = InstanceType<typeof secp256k1.ProjectivePoint>;
+export type PublicKeyPoint = InstanceType<typeof secp256k1.Point>;
 
 /**
  * Decompress a serialized public key once, so a caller deriving a chain of
@@ -244,7 +247,7 @@ export type PublicKeyPoint = InstanceType<typeof secp256k1.ProjectivePoint>;
  */
 export function parsePublicKeyPoint(key: Uint8Array): PublicKeyPoint | null {
   try {
-    return secp256k1.ProjectivePoint.fromHex(key);
+    return secp256k1.Point.fromBytes(key);
   } catch {
     return null;
   }
@@ -257,13 +260,17 @@ export function publicKeyTweakAddPoint(
 ): Uint8Array | null {
   const ilInt = bytesToBigInt(il);
   if (ilInt >= CURVE_ORDER || ilInt === 0n) return null;
-  const P = secp256k1.ProjectivePoint;
-  try {
-    const child = P.BASE.multiply(ilInt).add(parent);
-    if (child.equals(P.ZERO)) return null;
-    return child.toRawBytes(true);
-  } catch {
-    return null;
-  }
+  const P = secp256k1.Point;
+  // No try/catch, deliberately. The range check above and the identity check
+  // below are the only invalid-child outcomes, and `parent` is always a parsed
+  // point, so the one thing left for `multiply` to throw is `@noble` 2.x's
+  // scalar blinding failing to read the CSPRNG. Turning that into `null` made
+  // `derive` report `invalid-child` — "retry the next index" — for every index,
+  // so a watch-only wallet following dcrd's skip-on-`ErrInvalidChild` rule would
+  // walk the whole chain. It surfaces as `@noble`'s own error instead, as it
+  // does from `publicKeyFromPrivate`, `signHash` and private derivation.
+  const child = P.BASE.multiply(ilInt).add(parent);
+  if (child.equals(P.ZERO)) return null;
+  return child.toBytes(true);
 }
 

@@ -112,15 +112,17 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           # Writes an .npmrc pointing at the public registry. No auth token is
           # placed in it — the OIDC exchange at publish time supplies the
           # credential, and it lives only for that request.
           registry-url: https://registry.npmjs.org
 
-      # Trusted publishing needs npm 11.5.1+; Node 22 still ships npm 10.x, so the
-      # CLI is upgraded explicitly rather than left to whatever the runner has.
+      # Trusted publishing needs npm 11.5.1+. Which npm comes bundled is decided
+      # by the Node release, not by this repository (Node 22 still shipped 10.x),
+      # so the CLI is upgraded explicitly rather than left to whatever the runner
+      # has.
       # Checked rather than assumed: without it the failure surfaces much later,
       # as an opaque auth error at the publish step.
       - name: Install an npm new enough for OIDC

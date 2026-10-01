@@ -8,7 +8,8 @@
  * Every function takes an optional `wordlist` and defaults to English. BIP39
  * defines eight more, and a phrase in one of them is just as valid — the seed
  * derivation itself does not depend on the wordlist at all, only the checksum
- * check does. Import the list you need from `@scure/bip39/wordlists/…`.
+ * check does. Import the list you need from
+ * `@scure/bip39/wordlists/<language>.js` (2.x exports only the `.js` paths).
  */
 import { err } from "./errors.js";
 import { shown, typeName } from "./bytes.js";
@@ -19,11 +20,11 @@ import {
   mnemonicToSeedSync,
   validateMnemonic as scureValidateMnemonic,
 } from "@scure/bip39";
-import { wordlist as english } from "@scure/bip39/wordlists/english";
+import { wordlist as english } from "@scure/bip39/wordlists/english.js";
 import { ExtendedKey } from "./hd.js";
 import type { Network } from "./networks.js";
 
-/** A BIP39 wordlist: 2048 words. Defaults to English throughout this module. */
+/** A BIP39 wordlist: 2048 distinct words. Defaults to English throughout this module. */
 export type Wordlist = readonly string[];
 
 /** The English BIP39 wordlist, used wherever `wordlist` is omitted. */
@@ -31,6 +32,21 @@ export const englishWordlist: Wordlist = english;
 
 /** The five word counts BIP39 defines. Anything else is not a mnemonic. */
 const MNEMONIC_WORD_COUNTS: readonly number[] = [12, 15, 18, 21, 24];
+
+/**
+ * Matches a string holding an unpaired UTF-16 surrogate, which has no UTF-8
+ * encoding. In a `u`-mode pattern a well-formed pair is one supplementary code
+ * point, so only an unpaired half falls in the `Surrogate` category — the same
+ * answer as `String.prototype.isWellFormed`, which the ES2022 lib does not type.
+ *
+ * `@scure/bip39` 1.x encoded each unpaired surrogate as U+FFFD, so `"\uD800"`,
+ * `"\uDBFF"` and `"\uFFFD"` all keyed the same seed. 2.x refuses such a string
+ * in the mnemonic, the passphrase and every wordlist entry, but as a bare
+ * `TypeError`, which would escape the contract that everything thrown here is a
+ * `DcrError`. A seed 0.3.0 or earlier derived from an ill-formed passphrase is
+ * the seed of `passphrase.toWellFormed()`.
+ */
+const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
 
 /**
  * Throw unless `mnemonic` is a string.
@@ -47,23 +63,44 @@ function assertMnemonicString(mnemonic: string, who: string): void {
 }
 
 /**
- * Throw unless `passphrase` is a string.
+ * Throw unless `passphrase` is a well-formed string.
  *
- * The BIP39 salt is a concatenation, so every non-string reaches the KDF as its
- * `String(v)` form instead of failing. See {@link mnemonicToSeed}.
+ * The BIP39 salt is a concatenation, so under `@scure` 1.x every non-string
+ * reached the KDF as its `String(v)` form instead of failing. See
+ * {@link mnemonicToSeed}, and {@link UNPAIRED_SURROGATE} for the second check.
  */
 function assertPassphrase(passphrase: string, who: string): void {
   if (typeof passphrase !== "string") {
     throw err("invalid-argument", who, `passphrase must be a string, got ${typeName(passphrase)}`);
   }
+  if (UNPAIRED_SURROGATE.test(passphrase)) {
+    throw err(
+      "invalid-argument",
+      who,
+      "passphrase holds an unpaired UTF-16 surrogate, which has no UTF-8 encoding",
+    );
+  }
 }
 
 /**
- * Throw unless `wordlist` holds the 2048 words BIP39 requires.
+ * Wordlists {@link assertWordlist} has already passed and that cannot change
+ * since. Frozen is not enough on its own: an entry can be an accessor whose
+ * getter answers differently on each read, and a hole reads through to
+ * `Array.prototype`, which stays writable. So a list is remembered only when it
+ * is frozen and every entry is its own data property — then neither its entries
+ * nor its length can change, and neither can its verdict. Every list
+ * `@scure/bip39` 2.x ships qualifies, the default English one included, so the
+ * per-entry checks run once per such list rather than once per call. Any other
+ * list is checked on every call, since it can change between them.
+ */
+const CHECKED_WORDLISTS = new WeakSet<Wordlist>();
+
+/**
+ * Throw unless `wordlist` holds the 2048 distinct words BIP39 requires.
  *
  * `Wordlist` is `readonly string[]`, so a list of the wrong size type-checks
  * fine — and this module invites callers to bring their own. `@scure` rejects it
- * with a plain `Error`, which would escape the typed-error contract.
+ * with an untyped error, which would escape the typed-error contract.
  */
 function assertWordlist(wordlist: Wordlist, who: string): void {
   // Shape before length, for the reason every other entry in this library now
@@ -77,12 +114,55 @@ function assertWordlist(wordlist: Wordlist, who: string): void {
   if (wordlist.length !== 2048) {
     throw err("invalid-argument", who, `wordlist must hold 2048 words, got ${wordlist.length}`);
   }
+  if (CHECKED_WORDLISTS.has(wordlist)) return;
+  // Every entry, because `@scure` 2.x checks every entry too, but as a bare
+  // `TypeError` out of `entropyToMnemonic` and `generateMnemonic` — and caught
+  // inside `validateMnemonic` and `mnemonicToEntropy`, where a wordlist fault
+  // came out as `false` and `invalid-mnemonic`, blaming the phrase. A non-string
+  // entry escaped from the first two as a bare error under 1.x as well.
+  //
+  // A repeated entry is checked for because `@scure` checks for it in neither
+  // version, and it gives a phrase word two readings: 1.x decoded through a
+  // `Map` built from the list, so the word meant its *last* index, and 2.x
+  // decodes with `indexOf`, its *first*. Both accepted the list, so the same
+  // phrase and list gave different entropy across the upgrade, or passed the
+  // checksum under one and failed it under the other, with nothing raised.
+  // Refusing the list is the one answer that does not depend on which reading
+  // the version underneath happens to take.
+  const seen = new Set<string>();
+  let fixed = Object.isFrozen(wordlist);
+  for (let i = 0; i < wordlist.length; i++) {
+    if (fixed) {
+      const slot = Object.getOwnPropertyDescriptor(wordlist, i);
+      if (slot === undefined || !("value" in slot)) fixed = false;
+    }
+    const word: unknown = wordlist[i];
+    if (typeof word !== "string") {
+      throw err("invalid-argument", who, `wordlist entry ${i} must be a string, got ${typeName(word)}`);
+    }
+    if (UNPAIRED_SURROGATE.test(word)) {
+      throw err(
+        "invalid-argument",
+        who,
+        `wordlist entry ${i} holds an unpaired UTF-16 surrogate, which has no UTF-8 encoding`,
+      );
+    }
+    if (seen.has(word)) {
+      throw err(
+        "invalid-argument",
+        who,
+        `wordlist entries ${wordlist.indexOf(word)} and ${i} are both ${shown(word)}`,
+      );
+    }
+    seen.add(word);
+  }
+  if (fixed) CHECKED_WORDLISTS.add(wordlist);
 }
 
 /** Generate a new mnemonic. `strength` is entropy bits (128–256, default 128). */
 export function generateMnemonic(strength = 128, wordlist: Wordlist = english): string {
-  // `@scure` also rejects everything outside this set, but two layers down, as a
-  // plain `Error` about a byte length the caller never named.
+  // `@scure` also rejects everything outside this set, but two layers down, as an
+  // untyped error about a byte length the caller never named.
   if (!Number.isInteger(strength) || strength < 128 || strength > 256 || strength % 32 !== 0) {
     throw err(
       Number.isInteger(strength) ? "out-of-range" : "not-an-integer",
@@ -122,7 +202,7 @@ export function mnemonicToEntropy(mnemonic: string, wordlist: Wordlist = english
   // Every remaining failure — word count, unknown word, checksum — is one code to
   // the caller, so catching is enough and costs nothing; pre-validating would
   // decode twice. `@scure`'s own message is worth discarding: for an unknown word
-  // it inlines the whole 2048-word list.
+  // 1.x inlined the whole 2048-word list, and 2.x echoes the caller's word as-is.
   try {
     return scureMnemonicToEntropy(mnemonic, wordlist as string[]);
   } catch {
@@ -157,25 +237,36 @@ export function entropyToMnemonic(entropy: Uint8Array, wordlist: Wordlist = engl
  * checksum verified first. The word count *is* enforced: BIP39 is defined only
  * for 12, 15, 18, 21 or 24 words.
  *
- * Both mnemonic failures are checked here rather than caught from `@scure`, and
- * the two checks are exhaustive for that argument: `mnemonicToSeedSync` reaches
- * it only through `nfkd`, which rejects a non-string, and `normalize`, which
- * rejects a word count outside the five. Its PBKDF2 parameters are constants, so
- * nothing else in it can throw. Catching instead would report `invalid-mnemonic`
- * for a future `@scure` failure that has nothing to do with the mnemonic, which
- * is the one direction that wastes the most debugging time.
+ * Every mnemonic failure is checked here rather than caught from `@scure`, and
+ * the three checks are exhaustive for that argument: `mnemonicToSeedSync`
+ * reaches it only through `nfkd`, which rejects a non-string and (from 2.x) an
+ * unpaired surrogate, and `normalize`, which rejects a word count outside the
+ * five. Its PBKDF2 parameters are constants, so nothing else in it can throw.
+ * Catching instead would report `invalid-mnemonic` for a future `@scure` failure
+ * that has nothing to do with the mnemonic, which is the one direction that
+ * wastes the most debugging time.
  *
- * The passphrase is checked here for the opposite reason: `@scure` never rejects
- * it. Its salt is `"mnemonic" + passphrase`, a concatenation that stringifies
- * whatever it is given, so `null` silently meant the passphrase `"null"` — and
- * through {@link mnemonicToMasterKey}, a different wallet with nothing raised.
+ * The passphrase is checked here because `@scure` 1.x never rejected it. Its
+ * salt is `"mnemonic" + passphrase`, a concatenation that stringified whatever it
+ * was given, so `null` silently meant the passphrase `"null"` — and through
+ * {@link mnemonicToMasterKey}, a different wallet with nothing raised.
  * `passphrase ?? null` is ordinary JavaScript, and a database column that is
  * NULL for "no passphrase" is the ordinary way to arrive at it. Only literal
- * `undefined` reaches the default.
+ * `undefined` reaches the default. 2.x rejects a non-string and an unpaired
+ * surrogate itself, but as a bare `TypeError`, so the check still decides.
  */
 export function mnemonicToSeed(mnemonic: string, passphrase = ""): Uint8Array {
   assertMnemonicString(mnemonic, "mnemonicToSeed");
   assertPassphrase(passphrase, "mnemonicToSeed");
+  // `invalid-mnemonic`, the code the checksummed paths already give this phrase:
+  // `validateMnemonic` answers `false` for it and `mnemonicToEntropy` catches it.
+  if (UNPAIRED_SURROGATE.test(mnemonic)) {
+    throw err(
+      "invalid-mnemonic",
+      "mnemonicToSeed",
+      "mnemonic holds an unpaired UTF-16 surrogate, which has no UTF-8 encoding",
+    );
+  }
   // NFKD before counting, and split on a single space, because that is what
   // `@scure` does: normalization can *create* a word boundary, since it maps a
   // no-break space to a plain one.

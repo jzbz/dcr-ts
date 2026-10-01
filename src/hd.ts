@@ -51,8 +51,8 @@
  *   the account key, so this rarely shows up in practice.
  */
 import { err } from "./errors.js";
-import { hmac } from "@noble/hashes/hmac";
-import { sha512 } from "@noble/hashes/sha512";
+import { hmac } from "@noble/hashes/hmac.js";
+import { sha512 } from "@noble/hashes/sha2.js";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
 import { copyOf, isBytes, shown, typeName } from "./bytes.js";
 import { hash160 } from "./hash.js";
@@ -149,13 +149,14 @@ export class ExtendedKey {
   /** Derive a master key from a BIP32 seed (16–64 bytes). */
   static fromSeed(seed: Uint8Array, network: Network): ExtendedKey {
     // `isBytes` before the length window, and this is the entry where it matters
-    // most in the whole library. `@noble`'s `toBytes` UTF-8-encodes a string
-    // *before* its own `abytes` guard runs, so a hex seed passed as text does not
-    // fail — it becomes the seed material, and `fromSeed` returns a complete,
+    // most in the whole library. `@noble` 1.x's `toBytes` UTF-8-encoded a string
+    // *before* its own `abytes` guard ran, so a hex seed passed as text did not
+    // fail — it became the seed material, and `fromSeed` returned a complete,
     // valid, signable master key for a wallet nobody meant to create. A 64-
     // character hex string is the likeliest wrong value here and lands squarely
-    // inside 16..64. Every other wrong shape (Array, array-like, Int8Array) does
-    // reach `abytes` and throws, but as a bare Error, outside the typed contract.
+    // inside 16..64. 2.x refuses a string, and every other wrong shape (Array,
+    // array-like, Int8Array) throws in both, but as a bare error, outside the
+    // typed contract.
     if (!isBytes(seed)) {
       throw err("invalid-argument", "ExtendedKey.fromSeed", `seed must be a Uint8Array, got ${typeName(seed)}`);
     }

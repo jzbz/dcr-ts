@@ -58,7 +58,7 @@ policy (coin selection, fees).
 npm install dcr-ts
 ```
 
-Ships ESM and CommonJS with type declarations. Node ≥ 18.
+Ships ESM and CommonJS with type declarations. Node ≥ 24.
 
 ## Usage
 

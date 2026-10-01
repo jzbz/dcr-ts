@@ -11,7 +11,7 @@ import {
 } from "../src/tx.js";
 import { Reader } from "../src/bytes.js";
 import { calcSignatureHash, sigHashPrefixAll, SigHashType } from "../src/sighash.js";
-import { secp256k1 } from "@noble/curves/secp256k1";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import {
   rawTxInSignature,
   signatureScript,
@@ -526,10 +526,11 @@ describe("signing", () => {
     expect(verifyHash(h, der, pub), "the canonical signature verifies").toBe(true);
 
     // Compact (64-byte r ‖ s) is the encoding that matters most: @noble's own
-    // verify falls back to it when DER parsing fails, so a co-signer or hardware
-    // device emitting compact signatures would pass local validation and then
-    // fail consensus. It must be refused here.
-    const compact = secp256k1.Signature.fromDER(der).toCompactRawBytes();
+    // verify fell back to it when DER parsing failed at 1.x, and decodes it by
+    // default at 2.x, so a co-signer or hardware device emitting compact
+    // signatures would pass local validation and then fail consensus. It must be
+    // refused here.
+    const compact = secp256k1.Signature.fromBytes(der, "der").toBytes("compact");
     expect(compact.length).toBe(64);
     expect(verifyHash(h, compact, pub), "compact encoding refused").toBe(false);
 
@@ -554,14 +555,17 @@ describe("signing", () => {
     // (txscript's CheckSignatureEncoding, no flag gates it), and the negated S
     // is an equally valid signature over the same message — which is exactly
     // why it is a malleability vector and must not verify.
-    const parsed = secp256k1.Signature.fromDER(der);
+    const parsed = secp256k1.Signature.fromBytes(der, "der");
     expect(parsed.hasHighS(), "precondition: signHash emits low-S").toBe(false);
-    const highS = new secp256k1.Signature(parsed.r, secp256k1.CURVE.n - parsed.s);
+    const highS = new secp256k1.Signature(parsed.r, secp256k1.Point.Fn.ORDER - parsed.s);
     expect(highS.hasHighS(), "precondition: the negation is high-S").toBe(true);
-    expect(verifyHash(h, highS.toDERRawBytes(), pub), "high-S refused").toBe(false);
+    expect(verifyHash(h, highS.toBytes("der"), pub), "high-S refused").toBe(false);
     // And it really is a signature over this message — normalising it back to
     // low-S verifies, so the rejection is about the encoding rule, not validity.
-    expect(verifyHash(h, highS.normalizeS().toDERRawBytes(), pub), "normalised verifies").toBe(true);
+    // `@noble` 2.x dropped `normalizeS()`; this is what it computed for a high-S
+    // signature, `s` replaced by `n - s`.
+    const normalised = new secp256k1.Signature(highS.r, secp256k1.Point.Fn.ORDER - highS.s);
+    expect(verifyHash(h, normalised.toBytes("der"), pub), "normalised verifies").toBe(true);
 
     // A valid signature over a different message, and a different key.
     const other = calcSignatureHash(subScript, SigHashType.None, tx, 0);

@@ -97,9 +97,30 @@ The library does not implement, and will not protect you from getting wrong:
 
 ### Randomness
 
-`generateMnemonic` draws from `@scure/bip39`, which uses the platform CSPRNG. The
-library generates no other randomness — ECDSA nonces are deterministic (RFC 6979),
-which is what makes signatures byte-reproducible against dcrd.
+`generateMnemonic` draws its entropy from `@scure/bip39`, which uses the platform
+CSPRNG (`crypto.getRandomValues`). ECDSA nonces are deterministic (RFC 6979),
+which is what makes signatures byte-reproducible against dcrd: no key or
+signature depends on the CSPRNG.
+
+`@noble/curves` 2.x does read the CSPRNG, though, for side-channel blinding. It
+probes it when the module loads, then takes fresh random bytes on every
+multiplication of the curve's base point — in `publicKeyFromPrivate`, in
+`ExtendedKey.fromSeed`, in parsing a private extended key, and in every child
+derivation, private or public — and on every signature, whose nonce inversion is
+blinded too. Verification draws none. The blinding cancels out, so results are
+unchanged. Three consequences:
+
+- If no CSPRNG exists when the module loads, `@noble` silently uses its
+  unblinded constant-time path instead, for the life of the process.
+- If the CSPRNG stops working after that — `getRandomValues` replaced by
+  something that throws, say — those calls throw `@noble`'s own untyped error,
+  not a `DcrError`.
+- Code that replaces `crypto.getRandomValues` with a fixed sequence, to make
+  `generateMnemonic` reproducible in a test, gets a different phrase if a key
+  was derived or anything signed before it, because those calls used up part
+  of the sequence.
+
+0.3.0, on `@noble/curves` 1.x, drew no randomness outside `generateMnemonic`.
 
 ## Supported versions
 

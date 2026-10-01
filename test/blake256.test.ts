@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { blake256 as nobleBlake256 } from "@noble/hashes/blake1";
+import { blake256 as nobleBlake256 } from "@noble/hashes/blake1.js";
 import { blake256, Blake256, hash256, hash160 } from "../src/hash.js";
 import { bytesToHex, hexToBytes, nonEmpty, vectors } from "./helpers.js";
 

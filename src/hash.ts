@@ -11,7 +11,7 @@
  * Single-BLAKE-256 (used directly for txids, block hashes and signature hashes)
  * is just {@link blake256}.
  */
-import { ripemd160 } from "@noble/hashes/ripemd160";
+import { ripemd160 } from "@noble/hashes/legacy.js";
 import { blake256 } from "./blake256.js";
 
 export { blake256, Blake256 } from "./blake256.js";
