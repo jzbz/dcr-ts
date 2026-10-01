@@ -193,7 +193,18 @@ signing now read the CSPRNG.
   Measured on the underlying `@noble` calls on one machine: `getPublicKey` is
   1.58x slower, the BIP32 public tweak 1.54x and DER signing 1.22x, while
   verification is 1.24x faster. Minified bundles of this library come out 5–14
-  KB larger, depending on what is imported.
+  KB larger, depending on what is imported. End to end, signing P2PKH inputs is
+  about 1.3x slower one at a time and 1.4x through `signP2PKHInputs`, whose
+  cached prefix leaves the curve work a larger share of the total.
+- **The README's batching figures are corrected.** The 12–26x on the hashing
+  and 1.7x end to end at 250 inputs came from comparing `signP2PKHInputs`
+  against per-input signing on the commit before it, which also predates
+  BLAKE-256 being made 2.4x faster, so they folded that speedup into the
+  batching win. Comparing both on one build, the README now gives 4–18x on the
+  hashing for 50–1000 inputs and 1.15x end to end at 250 (1.5x at 1000), for a
+  transaction with two outputs, from two independent benchmarks. 0.3.0 measures
+  much the same: the hashing is unchanged, and its end-to-end figure was 1.22x
+  at 250.
 - **The single-version CI jobs run on Node 26.** The coverage and package jobs
   and the release workflow move from 22 to 26, alongside the test matrix
   described under Breaking. Separately, the workflow actions moved from majors
