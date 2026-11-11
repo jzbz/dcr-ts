@@ -280,7 +280,8 @@ function buildFixtureTx3(): { tx: Transaction; subScript: Uint8Array } {
         blockIndex: i,
       },
     );
-    tx.addOutput(BigInt(10000000 * (i + 1)), outScript, 0);
+    // Non-zero, as in vectorgen: see the test of the cleared output's version.
+    tx.addOutput(BigInt(10000000 * (i + 1)), outScript, i + 1);
   }
   tx.lockTime = 12345;
   tx.expiry = 23456;
@@ -296,6 +297,12 @@ describe("signature hash edge cases", () => {
     expect(bytesToHex(tx.serialize())).toBe(vectors.tx3.serialized);
     expect(tx.txid()).toBe(vectors.tx3.txid);
     expect(bytesToHex(subScript)).toBe(vectors.tx3.subScript);
+    // Under SigHashSingle the outputs before the signed index are committed to
+    // as cleared stubs that keep their own version, which dcrd writes and a
+    // port could easily zero. Only a non-zero version there tells the two
+    // apart, so the vectors are worthless for it without one. Writing 0 for the
+    // stub's version fails the SigHashSingle hashes at inputs 1 and 2 below.
+    expect(tx.outputs.slice(0, 2).map((o) => o.version), "cleared outputs carry a version").toEqual([1, 2]);
 
     const byType = Object.entries(vectors.tx3.sighashes);
     expect(byType.length).toBe(12);

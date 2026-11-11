@@ -85,6 +85,20 @@ and are refused now; only the class of the error changes.
   another input's signature script; the byte-identity tests against
   one-at-a-time signing still pass.
 
+### Fixed — test coverage that was not there
+
+- **No vector could tell a SigHashSingle stub's version from zero.** Under
+  SigHashSingle, each output before the signed index is committed to as a
+  cleared stub — value −1, empty script — which keeps the output's own
+  version: dcrd writes it unconditionally, and so does this library. But every
+  transaction carrying signature-hash vectors had all of its outputs at version
+  0, so all 36 of `tx3`'s hashes passed whether the version was kept or zeroed,
+  and regenerating the fixture in CI reproduced the same blind spot. vectorgen
+  now gives `tx3`'s outputs versions 1 to 3, the fixture is regenerated from
+  dcrd, and a test asserts the versions are there. Writing 0 for the stub's
+  version now fails the SigHashSingle hashes at inputs 1 and 2. The library's
+  output was right throughout; only the proof was missing.
+
 ## 0.4.0 — 2026-10-01
 
 The three runtime dependencies move a major version — `@noble/curves`,

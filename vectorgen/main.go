@@ -636,6 +636,12 @@ func main() {
 	// it still produces a hash for them (the prefix logic treats anything that is
 	// not None/Single as All), even though the script engine's
 	// CheckHashTypeEncoding rejects them at verification time.
+	//
+	// The outputs carry versions 1..3 rather than 0. Under SigHashSingle every
+	// output before the signed index is committed to as a cleared stub, and dcrd
+	// writes that stub with the output's own version, not zero. With every
+	// version at 0 no vector here could tell those apart, so a port that zeroed
+	// it would pass all of them while producing signatures dcrd rejects.
 	tx3 := wire.NewMsgTx()
 	for i := 0; i < 3; i++ {
 		ph, err := chainhash.NewHashFromStr(fmt.Sprintf("%064x", 0xa0+i))
@@ -645,7 +651,7 @@ func main() {
 			Sequence:         uint32(0xfffffff0 + i), ValueIn: int64(100000000 * (i + 1)),
 			BlockHeight: uint32(300 + i), BlockIndex: uint32(i),
 		})
-		tx3.AddTxOut(&wire.TxOut{Value: int64(10000000 * (i + 1)), Version: 0, PkScript: outScript})
+		tx3.AddTxOut(&wire.TxOut{Value: int64(10000000 * (i + 1)), Version: uint16(i + 1), PkScript: outScript})
 	}
 	tx3.LockTime = 12345
 	tx3.Expiry = 23456
