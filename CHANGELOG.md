@@ -4,6 +4,73 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
+## Unreleased
+
+A third automated review pass, by three reviewers working independently. Each
+finding below was reproduced against 0.4.0 before it was fixed, and each new
+guard was checked by deleting it and watching a test fail.
+
+### Breaking
+
+Each of these took an argument that was not what its type says and answered
+it; each now throws `invalid-argument` unless noted.
+
+- **`base58Decode` and `checkDecode` refuse a non-string.** A number or a plain
+  object has no `length`, so both of `base58Decode`'s loops were skipped and it
+  returned the empty byte array, exactly as for `""`; `null` threw a bare
+  `TypeError`.
+- **`maxBase58Length` refuses anything but a non-negative integer**, with
+  `not-an-integer`. Every bounded decoder computes its cap from it, and the
+  `NaN` a non-number produced made `length > cap` false for every input, which
+  switched the cap off. A negative or fractional length gave a number with no
+  meaning.
+- **An object faking the `Uint8Array` tag is no longer bytes.** The library's
+  byte check read the tag through `Object.prototype.toString`, which consults
+  `Symbol.toStringTag` as an ordinary property, so
+  `{ [Symbol.toStringTag]: "Uint8Array", length: 20, … }` passed. Where it then
+  reached `Uint8Array.prototype.set`, which copies an array-like element by
+  element, it was coerced: `pubKeyHashAddress` returned a valid-checksum address
+  for bytes nobody holds. The tag is now read through the typed-array getter,
+  which answers from the value's internal slot and cannot be shadowed. A
+  `Buffer` and a `Uint8Array` from another realm still pass; a `Proxy` around one
+  was already refused.
+- **A network prefix outside 0..255 is refused.** Every encoder stores its
+  prefix into a `Uint8Array`, which wraps rather than refuses, so a custom
+  network with a pubkey-hash prefix of `[0x107, 0x13f]` produced mainnet's
+  `[0x07, 0x3f]` and a valid mainnet address, with nothing raised. The address
+  encoders, `encodeWif` and `ExtendedKey.fromSeed` now check the fields they
+  write, and `decodeAddress` and `addressToScript`, which already checked the
+  shape, check the range as well.
+- **`ExtendedKey.fromSeed` checks its network.** A `null` network, or one
+  without the two extended-key version fields, built a key that failed only on
+  first use, with a bare `TypeError`. It is the one extended-key entry that
+  takes a caller's network rather than inferring it from a known version.
+- **The `Reader` constructor refuses what is not bytes.** An object carrying a
+  real `buffer` but no `length` built a `DataView` while the bounds check
+  compared against `undefined`, which is never exceeded, so reads ran unchecked
+  and an absent element read as zero.
+
+### Fixed — the typed-error contract, at the boundaries 0.2.0 missed
+
+These threw a bare engine or dependency error where everything else throws a
+`DcrError`, so `hasErrorCode` could not classify them. They were refused before
+and are refused now; only the class of the error changes.
+
+- **`pubKeyEd25519Address` and the Ed25519 arm of `payToPubKeyAltScript`** read
+  `.length` before anything else, where their secp256k1 siblings prove the shape
+  first. They now share one check with the same three steps as
+  `assertCompressedPubKey`.
+- **`Transaction.fromBytes`** handed its argument to `Reader`, whose `DataView`
+  threw on a string or `null`.
+- **Every address encoder** read its prefix from a `null` or partial network,
+  where `decodeAddress` and `addressToScript` had a typed check since 0.3.0.
+- **Two of the gaps 0.4.0 left open:** non-`Uint8Array` entropy to
+  `entropyToMnemonic`, which a 32-character hex string carried past the length
+  window into `@scure`; and a non-boolean `compressed` flag on
+  `publicKeyFromPrivate`, `signatureScript`, `signP2PKHInput` and
+  `signP2PKHInputs`. The third, an object faking the `Uint8Array` tag passed to
+  `ExtendedKey.fromSeed` or `signHash`, is closed by the byte check above.
+
 ## 0.4.0 — 2026-10-01
 
 The three runtime dependencies move a major version — `@noble/curves`,

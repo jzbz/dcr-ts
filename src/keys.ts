@@ -70,6 +70,12 @@ export function assertPrivateKey(key: Uint8Array, who: string): void {
 /** Compressed (33-byte) public key for a private key. */
 export function publicKeyFromPrivate(privateKey: Uint8Array, compressed = true): Uint8Array {
   assertPrivateKey(privateKey, "publicKeyFromPrivate");
+  // `@noble` refuses anything but a boolean, with a bare TypeError. This is also
+  // the check for `signatureScript`, `signP2PKHInput` and `signP2PKHInputs`,
+  // which pass their own `compressed` straight through.
+  if (typeof compressed !== "boolean") {
+    throw err("invalid-argument", "publicKeyFromPrivate", `compressed must be a boolean, got ${typeName(compressed)}`);
+  }
   return secp256k1.getPublicKey(privateKey, compressed);
 }
 
@@ -119,6 +125,28 @@ export function isValidEd25519PublicKey(key: Uint8Array): boolean {
     return !(point.toAffine().x === 0n && (key[31]! & 0x80) !== 0);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Throw unless `key` is a 32-byte Ed25519 point, the Ed25519 counterpart of
+ * {@link assertCompressedPubKey}.
+ *
+ * Both Ed25519 pay-to-pubkey builders used to open with `key.length !== 32`, so
+ * `undefined` escaped as a bare TypeError from that read, and their secp256k1
+ * siblings, which prove the shape first, disagreed with them. The curve check
+ * stays: 32 bytes off the curve build a well-formed address or script that no
+ * key can ever satisfy.
+ */
+export function assertEd25519PubKey(key: Uint8Array, who: string): void {
+  if (!isBytes(key)) {
+    throw err("invalid-argument", who, `public key must be a Uint8Array, got ${typeName(key)}`);
+  }
+  if (key.length !== 32) {
+    throw err("invalid-public-key", who, `an Ed25519 public key must be 32 bytes, got ${key.length}`);
+  }
+  if (!isValidEd25519PublicKey(key)) {
+    throw err("invalid-public-key", who, "public key is not a valid Ed25519 curve point");
   }
 }
 

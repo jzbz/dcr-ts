@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { ExtendedKey, hardened, MAX_EXTENDED_KEY_LENGTH } from "../src/hd.js";
 import { MAX_ADDRESS_LENGTH, decodeAddress, isValidAddress } from "../src/address.js";
 import { MAX_WIF_LENGTH, decodeWif, encodeWif, SignatureType } from "../src/wif.js";
-import { base58Encode, checkEncode, maxBase58Length } from "../src/base58.js";
+import { base58Decode, base58Encode, checkDecode, checkEncode, maxBase58Length } from "../src/base58.js";
 import {
   englishWordlist,
   entropyToMnemonic,
@@ -25,6 +25,7 @@ import {
   pubKeyHashAddress,
   pubKeyHashEd25519Address,
   pubKeyHashSchnorrAddress,
+  pubKeySchnorrAddress,
   scriptHashAddress,
 } from "../src/address.js";
 import { DcrError, hasErrorCode, isDcrError } from "../src/errors.js";
@@ -47,6 +48,7 @@ import {
   classifyScript,
   isPayToPubKeyHash,
   isPayToScriptHash,
+  payToPubKeyAltScript,
   payToPubKeyHashAltScript,
   payToPubKeyHashScript,
   payToScriptHashScript,
@@ -65,7 +67,7 @@ import {
 } from "../src/keys.js";
 import { blake256, hash160 } from "../src/hash.js";
 import { NULL_VALUE_IN, packVersion, Transaction, TxTree } from "../src/tx.js";
-import { copyOf, Writer } from "../src/bytes.js";
+import { copyOf, isBytes, Reader, Writer } from "../src/bytes.js";
 import { atomsToDcr, dcrToAtoms } from "../src/amount.js";
 import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
@@ -1718,5 +1720,222 @@ describe("a CSPRNG that breaks after import is not reported as an invalid child"
       // Non-vacuous: with the CSPRNG back, the same key derives what it should.
       expect([0, 1, 2].map((i) => pub.derive(i).toString()), `${mode} after restore`).toEqual(expected);
     }
+  });
+});
+
+describe("the boundaries that still read a foreign argument before proving it", () => {
+  // Each of these read a length, a buffer or a prefix off an argument before
+  // checking what the argument was, so a wrong shape escaped as a bare engine
+  // error past the DcrError contract, or answered: base58Decode returned the
+  // empty byte array for a number, and an out-of-range prefix minted a valid
+  // address for another network. Deleting any one guard fails its row here.
+
+  const notString: Array<[string, unknown]> = [
+    ["undefined", undefined],
+    ["null", null],
+    ["number", 123],
+    ["plain object", {}],
+    ["array", ["1", "1"]],
+    ["boolean", true],
+  ];
+
+  test("base58Decode refuses a non-string instead of decoding it as empty", () => {
+    for (const [name, v] of notString) {
+      expect(errorCode(() => base58Decode(v as string)), `base58Decode ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => checkDecode(v as string)), `checkDecode ${name}`).toBe("invalid-argument");
+    }
+    // Not a vacuous guard: the empty string really does decode to nothing, which
+    // is what a number used to be indistinguishable from.
+    expect(base58Decode("").length).toBe(0);
+  });
+
+  test("maxBase58Length refuses a length it cannot answer for", () => {
+    // NaN mattered most: every bounded decoder compares against this, and
+    // `length > NaN` is false for any input, so the cap switched itself off.
+    for (const v of [NaN, undefined, "20", -1, 1.5, Infinity]) {
+      expect(errorCode(() => maxBase58Length(v as number)), `maxBase58Length ${String(v)}`).toBe(
+        "not-an-integer",
+      );
+    }
+    expect(maxBase58Length(0)).toBe(1);
+    expect(maxBase58Length(25)).toBe(35);
+  });
+
+  test("Reader and Transaction.fromBytes refuse what is not bytes", () => {
+    // The impostor is the one that answered rather than threw: a real buffer and
+    // no length built a DataView, and `need` compared against undefined.
+    const impostor = { buffer: new ArrayBuffer(2), byteOffset: 0, byteLength: 2 };
+    for (const [name, v] of [
+      ...notString,
+      ["hex string", "01000000"],
+      ["Array<number>", [1, 0, 0, 0]],
+      ["buffer without a length", impostor],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => new Reader(v as Uint8Array)), `Reader ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => Transaction.fromBytes(v as Uint8Array)), `fromBytes ${name}`).toBe(
+        "invalid-argument",
+      );
+    }
+    // Reader's check alone would give the same code, naming itself; the
+    // operation the caller called is the one the message should name.
+    expect(() => Transaction.fromBytes("01000000" as never)).toThrow(/^tx\.fromBytes: /);
+  });
+
+  test("both Ed25519 pay-to-pubkey builders prove the key's shape first", () => {
+    for (const [name, v] of [
+      ...notString,
+      ["32-char string", "a".repeat(32)],
+      ["Array<number> of 32", Array.from({ length: 32 }, () => 1)],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => pubKeyEd25519Address(v as Uint8Array, networks.mainnet)), `address ${name}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => payToPubKeyAltScript(v as Uint8Array, 1)), `script ${name}`)
+        .toBe("invalid-argument");
+    }
+    // Real bytes of the wrong length, and 32 bytes off the curve, are still a
+    // public-key fault rather than an argument fault.
+    const offCurve = new Uint8Array(32);
+    offCurve[0] = 2;
+    expect(isValidEd25519PublicKey(offCurve), "precondition: off the curve").toBe(false);
+    for (const v of [new Uint8Array(31), offCurve]) {
+      expect(errorCode(() => pubKeyEd25519Address(v, networks.mainnet))).toBe("invalid-public-key");
+      expect(errorCode(() => payToPubKeyAltScript(v, 1))).toBe("invalid-public-key");
+    }
+  });
+
+  test("entropyToMnemonic proves its entropy is bytes before the length window", () => {
+    // A 32-character hex string of 16 bytes sits inside 16..32 and reached
+    // @scure, which threw a bare TypeError. One of the gaps 0.4.0 left open.
+    for (const [name, v] of [
+      ...notString,
+      ["32-char hex string", "00".repeat(16)],
+      ["Array<number> of 16", Array.from({ length: 16 }, () => 1)],
+      ["Int8Array of 16", new Int8Array(16)],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => entropyToMnemonic(v as Uint8Array)), `entropyToMnemonic ${name}`).toBe(
+        "invalid-argument",
+      );
+    }
+  });
+
+  test("a compressed flag that is not a boolean is an argument fault", () => {
+    // @noble refuses it with a bare TypeError; this was the other gap 0.4.0 left
+    // open, reached through all four functions that take the flag.
+    const tx = oneInputTx();
+    for (const v of ["yes", 1, 0, null]) {
+      const c = v as unknown as boolean;
+      expect(errorCode(() => publicKeyFromPrivate(priv, c)), `publicKeyFromPrivate ${String(v)}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => signatureScript(tx, 0, subScript, SigHashType.All, priv, c)), `signatureScript ${String(v)}`)
+        .toBe("invalid-argument");
+      expect(errorCode(() => signP2PKHInput(tx, 0, subScript, priv, SigHashType.All, c)), `signP2PKHInput ${String(v)}`)
+        .toBe("invalid-argument");
+      expect(
+        errorCode(() => signP2PKHInputs(tx, [{ idx: 0, subScript, privateKey: priv, compressed: c }])),
+        `signP2PKHInputs ${String(v)}`,
+      ).toBe("invalid-argument");
+    }
+    // Both real values, and the default, still work.
+    expect(publicKeyFromPrivate(priv, false).length).toBe(65);
+    expect(publicKeyFromPrivate(priv, true).length).toBe(33);
+    expect(publicKeyFromPrivate(priv).length).toBe(33);
+  });
+
+  test("an object faking the Uint8Array tag is not bytes", () => {
+    // Object.prototype.toString reads Symbol.toStringTag as an ordinary property,
+    // so these passed the old check. The plain object then went through
+    // Uint8Array.prototype.set, which copies an array-like element by element,
+    // and came out as a valid-checksum address for bytes nobody holds.
+    const fake20 = Object.assign({ [Symbol.toStringTag]: "Uint8Array", length: 20 }, new Array(20).fill(1));
+    const fake32 = Object.assign({ [Symbol.toStringTag]: "Uint8Array", length: 32 }, new Array(32).fill(7));
+    const taggedInt8 = Object.defineProperty(new Int8Array(32).fill(7), Symbol.toStringTag, {
+      value: "Uint8Array",
+    });
+    for (const v of [fake20, fake32, taggedInt8]) {
+      expect(Object.prototype.toString.call(v), "precondition: the old check passed it").toBe(
+        "[object Uint8Array]",
+      );
+      expect(isBytes(v)).toBe(false);
+    }
+    expect(errorCode(() => pubKeyHashAddress(fake20 as unknown as Uint8Array, networks.mainnet))).toBe(
+      "invalid-argument",
+    );
+    expect(errorCode(() => payToPubKeyHashScript(fake20 as unknown as Uint8Array))).toBe("invalid-argument");
+    // The two the 0.4.0 changelog named, which escaped as @noble's TypeError.
+    for (const v of [fake32, taggedInt8]) {
+      expect(errorCode(() => ExtendedKey.fromSeed(v as unknown as Uint8Array, networks.mainnet))).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => signHash(v as unknown as Uint8Array, priv))).toBe("invalid-argument");
+    }
+    // A Proxy around real bytes was already refused, and still is.
+    expect(isBytes(new Proxy(new Uint8Array(4), {}))).toBe(false);
+  });
+
+  test("every encoder proves the network whose prefix it writes", () => {
+    const hash = new Uint8Array(20).fill(0xab);
+    const pub = publicKeyFromPrivate(priv);
+    const edKey = ExtendedKey.fromSeed(new Uint8Array(32).fill(5), networks.mainnet);
+    const encoders = (n: unknown): Array<[string, () => unknown]> => [
+      ["pubKeyHashAddress", () => pubKeyHashAddress(hash, n as never)],
+      ["scriptHashAddress", () => scriptHashAddress(hash, n as never)],
+      ["pubKeyHashEd25519Address", () => pubKeyHashEd25519Address(hash, n as never)],
+      ["pubKeyHashSchnorrAddress", () => pubKeyHashSchnorrAddress(hash, n as never)],
+      ["pubKeyAddress", () => pubKeyAddress(pub, n as never)],
+      ["pubKeySchnorrAddress", () => pubKeySchnorrAddress(pub, n as never)],
+      // `undefined` is this one's default, the key's own network, not a fault.
+      ...(n === undefined ? [] : [["ExtendedKey.address", () => edKey.address(n as never)] as [string, () => unknown]]),
+    ];
+    for (const [name, n] of [
+      ["undefined", undefined],
+      ["null", null],
+      ["name only", { name: "mainnet" }],
+      ["prefix holding strings", { ...networks.mainnet, pubKeyHashAddrId: ["7", "63"] }],
+    ] as Array<[string, unknown]>) {
+      for (const [who, fn] of encoders(n)) {
+        expect(errorCode(fn), `${who}(${name})`).toBe("invalid-argument");
+      }
+    }
+    // WIF and extended keys read other fields, so they are given networks that
+    // lack those.
+    for (const [name, n] of [
+      ["undefined", undefined],
+      ["null", null],
+      ["name only", { name: "mainnet" }],
+      ["prefix holding strings", { ...networks.mainnet, privateKeyId: ["34", "222"], hdPublicKeyId: [1, 2, 3] }],
+    ] as Array<[string, unknown]>) {
+      expect(errorCode(() => encodeWif(priv, n as never)), `encodeWif(${name})`).toBe("invalid-argument");
+      expect(errorCode(() => ExtendedKey.fromSeed(new Uint8Array(32), n as never)), `fromSeed(${name})`)
+        .toBe("invalid-argument");
+    }
+  });
+
+  test("a prefix out of byte range is refused, not wrapped onto mainnet's", () => {
+    // Each value's low byte is mainnet's, so a Uint8Array store turned the
+    // custom network into mainnet with nothing raised.
+    const m = networks.mainnet;
+    const hash = new Uint8Array(20).fill(0xab);
+    const wrapped = (p: readonly number[]) => p.map((b) => b & 0xff);
+    const addrNet = { ...m, pubKeyHashAddrId: [0x107, 0x13f] as const };
+    const wifNet = { ...m, privateKeyId: [m.privateKeyId[0] + 0x100, m.privateKeyId[1] + 0x100] as const };
+    const hdNet = { ...m, hdPrivateKeyId: m.hdPrivateKeyId.map((b) => b + 0x100) as never };
+    expect(wrapped(addrNet.pubKeyHashAddrId), "precondition").toEqual([...m.pubKeyHashAddrId]);
+    expect(wrapped(wifNet.privateKeyId), "precondition").toEqual([...m.privateKeyId]);
+
+    expect(errorCode(() => pubKeyHashAddress(hash, addrNet as never))).toBe("invalid-argument");
+    expect(errorCode(() => encodeWif(priv, wifNet as never))).toBe("invalid-argument");
+    expect(errorCode(() => ExtendedKey.fromSeed(new Uint8Array(32), hdNet))).toBe("invalid-argument");
+    for (const bad of [-1, 1.5, NaN, Infinity, 256]) {
+      const n = { ...m, scriptHashAddrId: [bad, 0] };
+      expect(errorCode(() => scriptHashAddress(hash, n as never)), `prefix ${bad}`).toBe("invalid-argument");
+      // The decoders share the check, so they refuse the same network.
+      expect(errorCode(() => decodeAddress(pubKeyHashAddress(hash, m), n as never)), `decode ${bad}`)
+        .toBe("invalid-argument");
+    }
+
+    // The ends of the range are bytes, and are accepted.
+    const edges = { ...m, pubKeyHashAddrId: [0, 255] as const, privateKeyId: [255, 0] as const };
+    expect([...checkDecode(pubKeyHashAddress(hash, edges)).subarray(0, 2)]).toEqual([0, 255]);
+    expect([...base58Decode(encodeWif(priv, edges)).subarray(0, 2)]).toEqual([255, 0]);
   });
 });

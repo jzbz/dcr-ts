@@ -356,6 +356,10 @@ export class Transaction {
    * maximum stays under it.
    */
   static fromBytes(bytes: Uint8Array): Transaction {
+    // `Reader` makes the same check, but would name itself rather than this.
+    if (!isBytes(bytes)) {
+      throw err("invalid-argument", "tx.fromBytes", `bytes must be a Uint8Array, got ${typeName(bytes)}`);
+    }
     const r = new Reader(bytes);
     const versionWord = r.u32();
     const serType = (versionWord >>> 16) as TxSerializeType;

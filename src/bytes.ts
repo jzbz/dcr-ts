@@ -46,6 +46,12 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
   return out;
 }
 
+/** `%TypedArray%.prototype[Symbol.toStringTag]`; see {@link isBytes}. */
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag,
+)!.get! as (this: unknown) => string | undefined;
+
 /**
  * True when `v` is really a byte array.
  *
@@ -57,11 +63,21 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
  * Tag-based rather than `instanceof`, for the same reason {@link DcrError} is
  * branded with a registry symbol: `instanceof Uint8Array` is false for a typed
  * array from another realm (a `vm` context, an iframe, a worker boundary). The
- * tag is `"[object Uint8Array]"` in every realm, and for a Node `Buffer`, which
- * is a `Uint8Array` subclass and must keep working.
+ * tag is `"Uint8Array"` in every realm, and for a Node `Buffer`, which is a
+ * `Uint8Array` subclass and must keep working.
+ *
+ * The tag is read through the typed-array getter itself, not through
+ * `Object.prototype.toString`. `toString` consults `Symbol.toStringTag` as an
+ * ordinary property, so `{ [Symbol.toStringTag]: "Uint8Array", length: 32 }`, or
+ * an `Int8Array` given that own property, passed: the first then reached
+ * `Uint8Array.prototype.set`, which copies an array-like element by element —
+ * the coercion this check exists to stop — and anything that reached `@noble`
+ * escaped as its bare `TypeError`. The getter answers from the value's internal
+ * slot, which an ordinary property cannot shadow, and gives `undefined` for
+ * anything that is not a typed array, including a `Proxy` around one.
  */
 export function isBytes(v: unknown): v is Uint8Array {
-  return Object.prototype.toString.call(v) === "[object Uint8Array]";
+  return typedArrayTag.call(v) === "Uint8Array";
 }
 
 /**
@@ -272,6 +288,14 @@ export class Reader {
   private off = 0;
   private readonly view: DataView;
   constructor(private readonly data: Uint8Array) {
+    // Proven before anything is read off it. Without this a string or `null`
+    // escaped as `DataView`'s bare TypeError, and an object carrying a real
+    // `buffer` but no `length` built a view while `need` compared against
+    // `undefined`, which is never exceeded — so reads ran unchecked and an
+    // absent element came back as zero.
+    if (!isBytes(data)) {
+      throw err("invalid-argument", "Reader", `data must be a Uint8Array, got ${typeName(data)}`);
+    }
     // Honour byteOffset/byteLength so a subarray-backed input reads correctly.
     this.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   }

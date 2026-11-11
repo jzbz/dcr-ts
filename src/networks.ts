@@ -99,3 +99,20 @@ export const regnet: Network = {
 export const networks = { mainnet, testnet3, simnet, regnet } as const;
 
 export type NetworkName = keyof typeof networks;
+
+/**
+ * True when `p` is an array of exactly `n` integers in 0..255.
+ *
+ * What a prefix or version field must be before it is written, because every
+ * encoder stores it into a `Uint8Array`, which wraps rather than rejects: a
+ * pubkey-hash prefix of `[0x107, 0x13f]` was stored as mainnet's `[0x07, 0x3f]`,
+ * and the encoder returned a valid mainnet address for a network the caller had
+ * configured differently. Not re-exported from the package root.
+ */
+export function isPrefixBytes(p: unknown, n: number): boolean {
+  return (
+    Array.isArray(p) &&
+    p.length === n &&
+    p.every((b) => Number.isInteger(b) && (b as number) >= 0 && (b as number) <= 255)
+  );
+}

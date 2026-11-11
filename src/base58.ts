@@ -55,6 +55,17 @@ export function base58Encode(bytes: Uint8Array): string {
  * way to stall the event loop.
  */
 export function maxBase58Length(decodedLen: number): number {
+  // Every bounded decoder computes its cap from this, so a wrong answer here is
+  // worse than a throw: `NaN` from a non-number would make `length > cap` false
+  // for every input and switch the cap off, and a negative or fractional length
+  // has no meaning to answer for.
+  if (!Number.isSafeInteger(decodedLen) || decodedLen < 0) {
+    throw err(
+      "not-an-integer",
+      "maxBase58Length",
+      `decoded length must be a non-negative integer, got ${shown(decodedLen)}`,
+    );
+  }
   return Math.floor((decodedLen * 137) / 100) + 1;
 }
 
@@ -67,6 +78,13 @@ export function maxBase58Length(decodedLen: number): number {
  * calling this directly on untrusted input must do the same.
  */
 export function base58Decode(str: string): Uint8Array {
+  // Proven before `.length` is read. A number or a plain object has no length,
+  // so both loops below were skipped and the call *returned* — the empty byte
+  // array, as though "" had been passed — and `null` escaped as a bare
+  // TypeError. `checkDecode` delegates here and inherits the check.
+  if (typeof str !== "string") {
+    throw err("invalid-argument", "base58Decode", `input must be a string, got ${typeName(str)}`);
+  }
   let zeros = 0;
   while (zeros < str.length && str[zeros] === "1") zeros++;
 

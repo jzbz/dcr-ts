@@ -17,7 +17,7 @@ import { err } from "./errors.js";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
 import { hash160 } from "./hash.js";
 import type { Network } from "./networks.js";
-import { networks } from "./networks.js";
+import { isPrefixBytes, networks } from "./networks.js";
 import {
   payToPubKeyAltScript,
   payToPubKeyHashAltScript,
@@ -28,6 +28,7 @@ import {
 import { copyOf, isBytes, typeName } from "./bytes.js";
 import {
   assertCompressedPubKey,
+  assertEd25519PubKey,
   assertPubKey,
   isValidEd25519PublicKey,
   isValidPublicKey,
@@ -127,21 +128,21 @@ const ADDRESS_PREFIX_FIELDS = [
  * five prefixes that were not there, for a bare `TypeError` where 0.2.x had
  * given a typed `wrong-network`. Proving the shape here keeps every failure a
  * `DcrError`, which is the contract `hasErrorCode` callers rely on.
+ *
+ * Each prefix must also be two integers in 0..255, since `encode` writes them
+ * into a `Uint8Array` that would otherwise wrap them; see `isPrefixBytes`.
  */
 function assertNetwork(network: Network, who: string): void {
   const shaped =
     typeof network === "object" &&
     network !== null &&
     typeof network.name === "string" &&
-    ADDRESS_PREFIX_FIELDS.every((f) => {
-      const p: unknown = network[f];
-      return Array.isArray(p) && p.length === 2 && typeof p[0] === "number" && typeof p[1] === "number";
-    });
+    ADDRESS_PREFIX_FIELDS.every((f) => isPrefixBytes(network[f], 2));
   if (!shaped) {
     throw err(
       "invalid-argument",
       who,
-      `network must be a Network with its address prefixes, got ${typeName(network)} ` +
+      `network must be a Network with its address prefixes as byte pairs, got ${typeName(network)} ` +
         `(pass mainnet, testnet3, simnet or regnet)`,
     );
   }
@@ -181,7 +182,22 @@ function sameNetwork(a: Network, b: Network): boolean {
   );
 }
 
-function encode(prefix: readonly [number, number], payload: Uint8Array): string {
+/**
+ * base58check-encode `payload` under one of `network`'s address prefixes.
+ *
+ * The network is proven here, where its prefix is read, so that every encoder
+ * gets the check: none of them used to make it, so a `null` network escaped as a
+ * bare TypeError and an out-of-range prefix was wrapped into a byte rather than
+ * refused (see `isPrefixBytes`).
+ */
+function encode(
+  network: Network,
+  field: (typeof ADDRESS_PREFIX_FIELDS)[number],
+  payload: Uint8Array,
+  who: string,
+): string {
+  assertNetwork(network, who);
+  const prefix = network[field];
   const data = new Uint8Array(2 + payload.length);
   data[0] = prefix[0];
   data[1] = prefix[1];
@@ -215,28 +231,28 @@ function assertHash20(hash: Uint8Array, who: string): void {
 export function pubKeyHashAddress(hash: Uint8Array, network: Network): string {
   assertHash20(hash, "pubKeyHashAddress");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashAddress", `hash must be 20 bytes, got ${hash.length}`);
-  return encode(network.pubKeyHashAddrId, hash);
+  return encode(network, "pubKeyHashAddrId", hash, "pubKeyHashAddress");
 }
 
 /** Encode a 20-byte script hash as a P2SH address. */
 export function scriptHashAddress(hash: Uint8Array, network: Network): string {
   assertHash20(hash, "scriptHashAddress");
   if (hash.length !== 20) throw err("bad-length", "scriptHashAddress", `hash must be 20 bytes, got ${hash.length}`);
-  return encode(network.scriptHashAddrId, hash);
+  return encode(network, "scriptHashAddrId", hash, "scriptHashAddress");
 }
 
 /** Encode a 20-byte pubkey hash as a P2PKH (Ed25519) address. */
 export function pubKeyHashEd25519Address(hash: Uint8Array, network: Network): string {
   assertHash20(hash, "pubKeyHashEd25519Address");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashEd25519Address", `hash must be 20 bytes, got ${hash.length}`);
-  return encode(network.pubKeyHashEdwardsAddrId, hash);
+  return encode(network, "pubKeyHashEdwardsAddrId", hash, "pubKeyHashEd25519Address");
 }
 
 /** Encode a 20-byte pubkey hash as a P2PKH (secp256k1 Schnorr) address. */
 export function pubKeyHashSchnorrAddress(hash: Uint8Array, network: Network): string {
   assertHash20(hash, "pubKeyHashSchnorrAddress");
   if (hash.length !== 20) throw err("bad-length", "pubKeyHashSchnorrAddress", `hash must be 20 bytes, got ${hash.length}`);
-  return encode(network.pubKeyHashSchnorrAddrId, hash);
+  return encode(network, "pubKeyHashSchnorrAddrId", hash, "pubKeyHashSchnorrAddress");
 }
 
 // A secp256k1 pay-to-pubkey address does not store the raw compressed key.
@@ -311,7 +327,7 @@ const SignatureTypeSchnorr = 2;
 
 /** Encode a compressed public key as a pay-to-pubkey (secp256k1 ECDSA) address. */
 export function pubKeyAddress(compressedPubKey: Uint8Array, network: Network): string {
-  return encode(network.pubKeyAddrId, encodePubKeyData(compressedPubKey));
+  return encode(network, "pubKeyAddrId", encodePubKeyData(compressedPubKey), "pubKeyAddress");
 }
 
 /**
@@ -325,16 +341,11 @@ export function pubKeyAddress(compressedPubKey: Uint8Array, network: Network): s
  * comparing address strings.
  */
 export function pubKeyEd25519Address(pubKey: Uint8Array, network: Network): string {
-  if (pubKey.length !== 32) {
-    throw err("invalid-public-key", "pubKeyEd25519Address", `an Ed25519 public key must be 32 bytes, got ${pubKey.length}`);
-  }
-  if (!isValidEd25519PublicKey(pubKey)) {
-    throw err("invalid-public-key", "pubKeyEd25519Address", "public key is not a valid Ed25519 curve point");
-  }
+  assertEd25519PubKey(pubKey, "pubKeyEd25519Address");
   const data = new Uint8Array(33);
   data[0] = SignatureTypeEd25519;
   data.set(pubKey, 1);
-  return encode(network.pubKeyAddrId, data);
+  return encode(network, "pubKeyAddrId", data, "pubKeyEd25519Address");
 }
 
 /** Encode a compressed public key as a pay-to-pubkey (secp256k1 Schnorr) address. */
@@ -343,7 +354,7 @@ export function pubKeySchnorrAddress(compressedPubKey: Uint8Array, network: Netw
   const data = new Uint8Array(33);
   data[0] = SignatureTypeSchnorr | (compressedPubKey[0] === 0x03 ? SIG_TYPE_ODD_FLAG : 0);
   data.set(compressedPubKey.subarray(1), 1);
-  return encode(network.pubKeyAddrId, data);
+  return encode(network, "pubKeyAddrId", data, "pubKeySchnorrAddress");
 }
 
 /**

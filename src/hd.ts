@@ -66,7 +66,7 @@ import {
   type PublicKeyPoint,
 } from "./keys.js";
 import type { Network } from "./networks.js";
-import { networks } from "./networks.js";
+import { isPrefixBytes, networks } from "./networks.js";
 import { pubKeyHashAddress } from "./address.js";
 
 /** Index of the first hardened child (2^31). */
@@ -162,6 +162,23 @@ export class ExtendedKey {
     }
     if (seed.length < 16 || seed.length > 64) {
       throw err("out-of-range", "ExtendedKey.fromSeed", `seed must be 16..64 bytes, got ${seed.length}`);
+    }
+    // The one entry that takes a caller's network rather than inferring it from
+    // a known version, so the one place to prove it: `serialize` stores both
+    // version fields into a Uint8Array, which would wrap a value out of byte
+    // range onto another network's version rather than refuse it — and before
+    // this, a `null` network built a key that only failed on first use.
+    if (
+      typeof network !== "object" ||
+      network === null ||
+      !isPrefixBytes(network.hdPrivateKeyId, 4) ||
+      !isPrefixBytes(network.hdPublicKeyId, 4)
+    ) {
+      throw err(
+        "invalid-argument",
+        "ExtendedKey.fromSeed",
+        `network must be a Network whose extended-key versions are four bytes each, got ${typeName(network)}`,
+      );
     }
     const I = hmac(sha512, MASTER_HMAC_KEY, seed);
     const il = I.subarray(0, 32);

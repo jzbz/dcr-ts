@@ -12,7 +12,7 @@ import { isBytes, shown, typeName } from "./bytes.js";
 import { bytesToBigInt, ED25519_CURVE_ORDER } from "./keys.js";
 import { blake256 } from "./hash.js";
 import type { Network } from "./networks.js";
-import { networks } from "./networks.js";
+import { isPrefixBytes, networks } from "./networks.js";
 
 /** Decred signature suites, matching dcrd's `dcrec.SignatureType`. */
 export enum SignatureType {
@@ -75,6 +75,15 @@ export function encodeWif(
     throw err("unsupported-signature-type", "encodeWif", `unknown signature type ${shown(signatureType)}`);
   }
   assertWifScalar(privateKey, signatureType, "encodeWif");
+  // Read just below by two stores into a Uint8Array, which would wrap a prefix
+  // out of byte range onto some other network's rather than refuse it.
+  if (typeof network !== "object" || network === null || !isPrefixBytes(network.privateKeyId, 2)) {
+    throw err(
+      "invalid-argument",
+      "encodeWif",
+      `network must be a Network whose privateKeyId is a byte pair, got ${typeName(network)}`,
+    );
+  }
   const payload = new Uint8Array(3 + 32);
   payload[0] = network.privateKeyId[0];
   payload[1] = network.privateKeyId[1];

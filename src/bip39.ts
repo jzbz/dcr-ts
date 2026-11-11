@@ -12,7 +12,7 @@
  * `@scure/bip39/wordlists/<language>.js` (2.x exports only the `.js` paths).
  */
 import { err } from "./errors.js";
-import { shown, typeName } from "./bytes.js";
+import { isBytes, shown, typeName } from "./bytes.js";
 import {
   entropyToMnemonic as scureEntropyToMnemonic,
   generateMnemonic as scureGenerateMnemonic,
@@ -217,6 +217,12 @@ export function mnemonicToEntropy(mnemonic: string, wordlist: Wordlist = english
 
 /** Encode entropy (16–32 bytes, multiple of 4) as a mnemonic. */
 export function entropyToMnemonic(entropy: Uint8Array, wordlist: Wordlist = english): string {
+  // Proven before its length is read: a 16- or 32-character hex string clears
+  // the window below and reached `@scure`, which refused it with a bare
+  // TypeError, and `undefined` failed on `.length` itself.
+  if (!isBytes(entropy)) {
+    throw err("invalid-argument", "entropyToMnemonic", `entropy must be a Uint8Array, got ${typeName(entropy)}`);
+  }
   if (entropy.length < 16 || entropy.length > 32 || entropy.length % 4 !== 0) {
     throw err(
       "bad-length",

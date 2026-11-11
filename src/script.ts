@@ -7,7 +7,7 @@
  */
 import { err } from "./errors.js";
 import { copyOf, isBytes, shown, typeName } from "./bytes.js";
-import { assertCompressedPubKey, isValidEd25519PublicKey } from "./keys.js";
+import { assertCompressedPubKey, assertEd25519PubKey } from "./keys.js";
 
 // The opcodes referenced by this library. Decred's opcode table matches
 // Bitcoin's for these; `OP_CHECKSIGALT` is a Decred addition for the Ed25519 /
@@ -222,21 +222,10 @@ export function payToPubKeyScript(compressedPubKey: Uint8Array): Uint8Array {
  */
 export function payToPubKeyAltScript(pubKey: Uint8Array, sigType: 1 | 2): Uint8Array {
   if (sigType === 1) {
-    if (pubKey.length !== 32) {
-      throw err(
-        "invalid-public-key",
-        "payToPubKeyAlt",
-        `an Ed25519 public key must be 32 bytes, got ${pubKey.length}`,
-      );
-    }
-    // Same check `pubKeyEd25519Address` applies, for the same reason: 32 bytes
-    // off the curve build a well-formed script that no key can ever satisfy.
-    // The secp256k1 arm below gets this from `assertCompressedPubKey`; without
-    // it here the Ed25519 arm is the one payment builder that will hand back an
-    // unspendable output.
-    if (!isValidEd25519PublicKey(pubKey)) {
-      throw err("invalid-public-key", "payToPubKeyAlt", "public key is not a valid Ed25519 curve point");
-    }
+    // The same check `pubKeyEd25519Address` applies, as the secp256k1 arm below
+    // gets its own from `assertCompressedPubKey`; without it the Ed25519 arm is
+    // the one payment builder that will hand back an unspendable output.
+    assertEd25519PubKey(pubKey, "payToPubKeyAlt");
     const out = new Uint8Array(35);
     out[0] = OP.DATA_32;
     out.set(pubKey, 1);
