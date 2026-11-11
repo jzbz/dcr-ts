@@ -119,6 +119,26 @@ and are refused now; only the class of the error changes.
   inputs, 26x at 500 and 1.7x end to end, after the README was corrected above;
   they now point at the README's figures rather than restating them.
 
+### Changed — CI and releasing
+
+- **Every action, npm and Go are pinned to exact versions.** The workflows named
+  `actions/checkout@v7`, `actions/setup-node@v7` and `actions/setup-go@v7`, ran
+  `npm install -g npm@latest` and set up Go `stable`, so what executed was
+  whatever upstream pointed those names at when the job started — including in
+  the release job, which holds the `id-token: write` permission npm's trusted
+  publishing authenticates with, and whose npm runs `npm publish`. The rest of
+  that job was already fixed by this repository — the signer policy read from
+  `master`, the tag checked against it, the lockfile and `go.sum` — but not the
+  tools. Each action is now pinned to a commit SHA, npm to 12.2.0 and Go to
+  1.27.1: the versions the 0.4.0 release ran with, read from its log. Since then
+  `setup-node`'s `v7` tag has moved 22 commits. The runner image and Node's
+  26.x patch release still float. The cost is that updates no longer arrive on
+  their own; a pin moves in a commit of its own, in both files.
+- **CI runs with a read-only token.** `ci.yml` declared no `permissions`, so its
+  jobs, including those on pull requests, took the repository's default scopes.
+  It now declares `contents: read`, as `release.yml` already did; nothing in it
+  writes.
+
 ## 0.4.0 — 2026-10-01
 
 The three runtime dependencies move a major version — `@noble/curves`,

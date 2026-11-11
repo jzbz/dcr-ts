@@ -5,6 +5,18 @@ on:
     branches: [master]
   pull_request:
 
+# Nothing here writes to the repository, so nothing gets the token's write
+# scopes, whatever the repository default is.
+#
+# Every action is pinned to a commit rather than a tag, here and in
+# release.yml, and npm and Go to exact versions: a tag or `latest` names
+# whatever upstream points it at when the job starts, so the code that ran
+# could change without this repository changing. The pins are the versions
+# the 0.4.0 release ran with, read from its log. To move one, change the SHA
+# and the version comment beside it, in both files, in a commit of its own.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,8 +24,8 @@ jobs:
       matrix:
         node-version: [24, 26]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -25,8 +37,8 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26
           cache: npm
@@ -37,8 +49,8 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26
           cache: npm
@@ -68,9 +80,9 @@ jobs:
       # `/-/npm/v1/security/audits/quick`, which the registry is retiring and
       # which answered a 400 "Invalid package tree" here on 2026-09-04. A current
       # npm uses `/-/npm/v1/security/advisories/bulk` instead. release.yml
-      # already installs one, for OIDC; this job needs one for the endpoint.
+      # installs the same version, for OIDC; this job needs it for the endpoint.
       - name: Install an npm that uses the supported audit endpoint
-        run: npm install -g npm@latest && npm --version
+        run: npm install -g npm@12.2.0 && npm --version
       # The script tells an advisory apart from an unreachable audit endpoint,
       # and both apart from a request the registry rejected. It retries only the
       # middle one. release.yml runs the same script.
@@ -89,10 +101,10 @@ jobs:
   vectors:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version: "1.27.1"
           cache-dependency-path: vectorgen/go.sum
       - name: Regenerate dcrd vectors
         working-directory: vectorgen

@@ -52,7 +52,7 @@ jobs:
       # to the supplied tag on a manual run.
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref_name }}
           # The tag object itself is needed to check its signature, and the
@@ -110,7 +110,7 @@ jobs:
           fi
           echo "tag and package.json agree on ${pkg}"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 26
           cache: npm
@@ -121,14 +121,16 @@ jobs:
 
       # Trusted publishing needs npm 11.5.1+. Which npm comes bundled is decided
       # by the Node release, not by this repository (Node 22 still shipped 10.x),
-      # so the CLI is upgraded explicitly rather than left to whatever the runner
-      # has.
+      # so the CLI is installed explicitly rather than left to whatever the runner
+      # has — at an exact version, not `latest`, because this is the binary that
+      # runs `npm publish` holding the OIDC token. 12.2.0 published 0.4.0. See
+      # ci.yml for why everything here is pinned and how to move a pin.
       # Checked rather than assumed: without it the failure surfaces much later,
       # as an opaque auth error at the publish step.
       - name: Install an npm new enough for OIDC
         run: |
           set -euo pipefail
-          npm install -g npm@latest
+          npm install -g npm@12.2.0
           v=$(npm --version)
           if [ "$(printf '%s\n11.5.1\n' "$v" | sort -V | head -1)" != "11.5.1" ]; then
             echo "npm $v is too old for trusted publishing (need 11.5.1+)" >&2
@@ -156,9 +158,9 @@ jobs:
             console.log(`both builds export ${esm.length} symbols`);
           })'
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version: "1.27.1"
           cache-dependency-path: vectorgen/go.sum
 
       # The library's central claim is byte-exactness with dcrd, and the fixture
