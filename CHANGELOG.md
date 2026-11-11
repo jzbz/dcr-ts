@@ -4,11 +4,18 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
-## Unreleased
+## 0.5.0 — 2026-11-10
 
 A third automated review pass, by three reviewers working independently. Each
 finding below was reproduced against 0.4.0 before it was fixed, and each new
 guard was checked by deleting it and watching a test fail.
+
+Read the breaking section before upgrading: arguments that are not what their
+type says — a non-string to `base58Decode`, an object faking the `Uint8Array`
+tag, a network prefix outside a byte, a `toSign` that is not an array — now
+throw where 0.4.0 answered them. Nothing a well-typed call produces has changed,
+and neither has the type surface: the published declarations differ from
+0.4.0's only in doc comments.
 
 ### Breaking
 
@@ -30,10 +37,15 @@ it; each now throws `invalid-argument` unless noted.
   `{ [Symbol.toStringTag]: "Uint8Array", length: 20, … }` passed. Where it then
   reached `Uint8Array.prototype.set`, which copies an array-like element by
   element, it was coerced: `pubKeyHashAddress` returned a valid-checksum address
-  for bytes nobody holds. The tag is now read through the typed-array getter,
-  which answers from the value's internal slot and cannot be shadowed. A
-  `Buffer` and a `Uint8Array` from another realm still pass; a `Proxy` around one
-  was already refused.
+  for bytes nobody holds. The same object passed as bytes to any builder came
+  out coerced the same way: in a pay-to-hash script, a push, `Writer` output,
+  and as the subScript of `calcSignatureHash`, `rawTxInSignature` and the
+  signing helpers, which hashed and signed over the coerced bytes. The tag is
+  now read through the typed-array getter, which answers from the value's
+  internal slot and cannot be shadowed. A `Buffer` and a `Uint8Array` from
+  another realm still pass; a `Proxy` around one was already refused.
+  `isValidPrivateKey` and `scriptParses` answer `false` for such an object, where
+  the first threw a bare `TypeError` and the second answered `true`.
 - **A network prefix outside 0..255 is refused.** Every encoder stores its
   prefix into a `Uint8Array`, which wraps rather than refuses, so a custom
   network with a pubkey-hash prefix of `[0x107, 0x13f]` produced mainnet's
@@ -74,6 +86,14 @@ and are refused now; only the class of the error changes.
   `publicKeyFromPrivate`, `signatureScript`, `signP2PKHInput` and
   `signP2PKHInputs`. The third, an object faking the `Uint8Array` tag passed to
   `ExtendedKey.fromSeed` or `signHash`, is closed by the byte check above.
+- **Some inputs that were already refused now carry a different code**, nearly
+  always `invalid-argument` for what was `bad-length` or `invalid-public-key`,
+  because the shape is now checked before the length or the curve. That covers
+  an object faking the `Uint8Array` tag wherever a length check used to refuse
+  it first, a number passed to `checkDecode`, `entropyToMnemonic` or
+  `payToPubKeyAltScript`, an `Int8Array` passed to `Transaction.fromBytes`
+  (`trailing-bytes` before), and a network with an out-of-range prefix passed
+  to `decodeAddress` or `addressToScript` (`wrong-network` before).
 
 ### Fixed — found by review
 
@@ -142,6 +162,33 @@ and are refused now; only the class of the error changes.
   jobs, including those on pull requests, took the repository's default scopes.
   It now declares `contents: read`, as `release.yml` already did; nothing in it
   writes.
+
+### How this was verified
+
+- 187 tests pass on Node 26.13.0: the 176 from 0.4.0, of which three changed —
+  the two tightened aliasing tests, and the `tx3` signature-hash test, which
+  now asserts its fixture's output versions — plus 11 new for the new guards.
+  Typecheck, the coverage thresholds, the both-format entry-point check (95
+  symbols each) and the production audit pass, and `npm pack` produces the same
+  11 files as 0.4.0.
+- **A differential run against the published 0.4.0.** 11,425 cases, each
+  through the ESM and CJS builds of 0.4.0 from npm and of this release, with
+  the two formats of each version agreeing on every one. 8,250 are valid input
+  over base58, hashing, keys, addresses on all four networks, WIF, scripts, HD
+  keys, BIP39, transactions, every signature-hash type and signing: all
+  identical. The other 3,175 are a malformed-argument battery over 75
+  functions and methods, of which 629 differ and every one is described above:
+  469 bare errors became typed, 75 answers became typed refusals, 82 refusals
+  changed code, and `isValidPrivateKey` and `scriptParses` answer `false` for a
+  faked tag. None went the other way. The run caught one regression in this
+  release before it shipped — `signP2PKHInputs` turning `""` into a bare
+  `TypeError` — which is the `toSign` check under Breaking.
+- **Mutation.** Each new guard was deleted in turn and fails at least one
+  test; so does each copy in `Writer.finish`, `publicKey()` and
+  `privateKeyBytes()` turned into a view, and zeroing the SigHashSingle stub's
+  version.
+- **The vectors** regenerate byte-identically from dcrd, locally and in CI.
+  **Node 24 was not run locally**, only 26, so 24 rests on the CI matrix.
 
 ## 0.4.0 — 2026-10-01
 
