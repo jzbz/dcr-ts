@@ -147,13 +147,15 @@ signP2PKHInputs(tx, [
 
 Byte-identical to calling `signP2PKHInput` per input, for a list of distinct
 indices — a repeated `idx` is rejected with `invalid-argument` rather than
-letting the later entry overwrite the earlier one's signature. On the hashing
-alone this is 4–18x for 50–1000 inputs; end to end the win is smaller (1.15x at
-250 inputs, 1.5x at 1000) because ECDSA dominates. Those figures are for a
-transaction with two outputs: more outputs lengthen the prefix that every
-per-input call re-hashes, and widen the gap. `calcSignatureHash` also takes an
-optional `cachedPrefix` from `sigHashPrefixAll(tx)` if you are building
-signature scripts yourself.
+letting the later entry overwrite the earlier one's signature. It is all or
+nothing: if any entry is refused, no input's signature script changes.
+
+On the hashing alone this is 4–18x for 50–1000 inputs; end to end the win is
+smaller (1.15x at 250 inputs, 1.5x at 1000) because ECDSA dominates. Those
+figures are for a transaction with two outputs: more outputs lengthen the
+prefix that every per-input call re-hashes, and widen the gap.
+`calcSignatureHash` also takes an optional `cachedPrefix` from
+`sigHashPrefixAll(tx)` if you are building signature scripts yourself.
 
 ## Hardened derivation is not plain BIP32
 

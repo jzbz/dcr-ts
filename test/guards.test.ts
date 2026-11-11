@@ -1452,6 +1452,34 @@ describe("signP2PKHInputs will not silently drop a signing it was asked for", ()
     expect(partial.inputs[0]!.signatureScript.length).toBe(0);
     expect(partial.inputs[1]!.signatureScript.length).toBeGreaterThan(64);
   });
+
+  test("an entry refused late leaves no input half-signed", () => {
+    // Each script used to be assigned as soon as it was built, so a fault in the
+    // last entry left the earlier inputs signed and the rest not. Entry 0 is
+    // valid in every case; the fault is in the last.
+    const zeroKey = new Uint8Array(32);
+    for (const [name, last, code] of [
+      ["unparseable subScript", { idx: 2, subScript: Uint8Array.of(0x4c), privateKey: priv }, "malformed-script"],
+      ["unusable key", { idx: 2, subScript, privateKey: zeroKey }, "invalid-private-key"],
+      ["index past the end", { idx: 3, subScript, privateKey: priv }, "out-of-range"],
+    ] as const) {
+      const tx = threeInputTx();
+      const before = tx.inputs.map((input) => input.signatureScript);
+      expect(
+        errorCode(() =>
+          signP2PKHInputs(tx, [
+            { idx: 0, subScript, privateKey: priv },
+            { idx: 1, subScript, privateKey: priv },
+            last,
+          ]),
+        ),
+        name,
+      ).toBe(code);
+      tx.inputs.forEach((input, i) => {
+        expect(input.signatureScript, `${name}: input ${i}`).toBe(before[i]);
+      });
+    }
+  });
 });
 
 describe("everything thrown is still a DcrError, including from the new guards", () => {

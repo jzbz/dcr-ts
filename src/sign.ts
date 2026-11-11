@@ -224,6 +224,9 @@ export interface P2PKHInputToSign {
  * win silently dropped a signing the caller asked for; see the comment on the
  * check itself.
  *
+ * All or nothing: if any entry is refused — a bad index, key or subScript — the
+ * call throws and no input's signature script has changed.
+ *
  * The prefix hash is taken **before** any signature script is assigned, which is
  * also why this is correct: the prefix commits to no witness data, so writing
  * signature scripts cannot invalidate it. For other hash types the cache is
@@ -249,8 +252,7 @@ export function signP2PKHInputs(
   // numbers, measured at 0.014% of signing time at 100 inputs and a fraction of
   // the `scriptParses` check this path already pays per input.
   //
-  // Checked before the prefix is taken, so a rejected batch leaves the
-  // transaction exactly as it was handed over.
+  // Checked before the prefix is taken, the cheapest place to refuse.
   const seen = new Set<number>();
   for (const { idx } of toSign) {
     if (seen.has(idx)) {
@@ -263,22 +265,25 @@ export function signP2PKHInputs(
     seen.add(idx);
   }
   const cachedPrefix = sigHashPrefixAll(tx);
-  for (const { idx, subScript, privateKey, compressed = true } of toSign) {
+  // Every script is built before any is assigned. Assigning as each was built
+  // left a batch refused at entry k with entries 0..k-1 signed and the rest not
+  // — a state no successful call produces, which a caller who caught the error
+  // and kept the transaction could not tell from a finished one. The order
+  // cannot change a signature: the prefix commits to no witness data, and the
+  // witness half commits only to the signed input's own subScript, never to
+  // another input's signature script.
+  const scripts = toSign.map(({ idx, subScript, privateKey, compressed = true }) =>
     // Deliberately the same builder the single-input path uses, with the cache
     // handed to it. This loop used to inline its own copy of `rawTxInSignature`
     // and `signatureScript`, which left two hand-synced copies of consensus
     // byte assembly in one file and made "batched is byte-identical to
     // one-at-a-time" a property a test had to keep checking rather than one the
     // code could not break.
-    tx.inputs[idx]!.signatureScript = signatureScript(
-      tx,
-      idx,
-      subScript,
-      hashType,
-      privateKey,
-      compressed,
-      cachedPrefix,
-    );
-  }
+    signatureScript(tx, idx, subScript, hashType, privateKey, compressed, cachedPrefix),
+  );
+  // `signatureScript` has proven every index against `tx.inputs` by now.
+  toSign.forEach(({ idx }, i) => {
+    tx.inputs[idx]!.signatureScript = scripts[i]!;
+  });
   return tx;
 }

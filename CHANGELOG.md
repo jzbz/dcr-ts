@@ -71,6 +71,20 @@ and are refused now; only the class of the error changes.
   `signP2PKHInputs`. The third, an object faking the `Uint8Array` tag passed to
   `ExtendedKey.fromSeed` or `signHash`, is closed by the byte check above.
 
+### Fixed — found by review
+
+- **`signP2PKHInputs` could leave a transaction half-signed.** It assigned each
+  input's signature script as soon as it was built, so an entry refused at
+  position k — an unparseable subScript, an unusable key, an index past the end
+  — threw with entries 0 to k−1 already signed and the rest not: a state no
+  successful call produces, which a caller who caught the error and kept the
+  transaction could not tell from a finished one. Only a repeated index was
+  refused before anything was written. Every script is now built before any is
+  assigned. The signatures are unchanged, since the witness half of the
+  signature hash commits only to the signed input's own subScript, never to
+  another input's signature script; the byte-identity tests against
+  one-at-a-time signing still pass.
+
 ## 0.4.0 — 2026-10-01
 
 The three runtime dependencies move a major version — `@noble/curves`,
