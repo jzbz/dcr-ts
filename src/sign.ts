@@ -215,9 +215,9 @@ export interface P2PKHInputToSign {
  * reused, which is what dcrd's `cachedPrefix` parameter is for.
  *
  * This lowers the constant, not the exponent: the witness half still walks every
- * input per call, so signing stays O(N²). On the hashing alone it measured 12x at
- * 50 inputs and 26x at 500; end to end the gain is smaller (1.7x at 250) because
- * ECDSA dominates.
+ * input per call, so signing stays O(N²). The gain on the hashing is large and
+ * end to end it is small, because ECDSA dominates; README.md, under "Signing
+ * several inputs", has the measured figures.
  *
  * Every `idx` in `toSign` must be distinct. A repeat is rejected with
  * `invalid-argument` before anything is written, because letting the later entry

@@ -204,11 +204,18 @@ describe("Writer varints and growth", () => {
   });
 
   test("finish() is a snapshot, not a live view", () => {
+    // Lengths alone cannot tell: a `subarray` view has the length it was cut
+    // with. What a view would share is the bytes, so write through each result
+    // and check that neither the writer nor the other result saw it.
     const w = new Writer().u32(1);
     const first = w.finish();
+    first[0] = 0xff;
     w.u32(2);
-    expect(first.length).toBe(4);
-    expect(w.finish().length).toBe(8);
+    const second = w.finish();
+    expect(bytesToHex(second), "the writer kept its own bytes").toBe("0100000002000000");
+    second[4] = 0xee;
+    expect(bytesToHex(first), "an earlier result is not a view either").toBe("ff000000");
+    expect(bytesToHex(w.finish())).toBe("0100000002000000");
   });
 });
 

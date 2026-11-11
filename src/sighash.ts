@@ -70,8 +70,8 @@ export function assertSignableSigHashType(hashType: number): void {
  * It does **not** make signing linear. The witness half still walks every input
  * on each call (one varint apiece), so signing N inputs stays O(N²) — but the
  * prefix half is the expensive one, since it re-serializes every outpoint and
- * every output script, so the constant drops by more than an order of magnitude.
- * Measured on the hashing alone: 12x at 50 inputs, 26x at 500.
+ * every output script, so the constant drops several times over. README.md,
+ * under "Signing several inputs", has the measured figures.
  *
  * This is what dcrd's `cachedPrefix` parameter exists for.
  */

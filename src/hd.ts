@@ -239,7 +239,7 @@ export class ExtendedKey {
     return copyOf(this.identifierBytes(), 0, 4);
   }
 
-  /** The memoized digest itself. Never escapes this class. */
+  /** The memoized digest itself. Never handed to a caller. */
   private identifierBytes(): Uint8Array {
     if (this.cachedIdentifier === undefined) {
       this.cachedIdentifier = hash160(this.compressedPublicKey);
@@ -423,7 +423,10 @@ export class ExtendedKey {
 
   /** The standard P2PKH address for this key on its network. */
   address(network: Network = this.network): string {
-    return pubKeyHashAddress(hash160(this.compressedPublicKey), network);
+    // Through the memo rather than a second `hash160`: the value that decides
+    // where funds go is computed in one place. `pubKeyHashAddress` only copies
+    // out of what it is given and keeps nothing, so the memo is not exposed.
+    return pubKeyHashAddress(this.identifierBytes(), network);
   }
 
   /** Serialize to the 78-byte BIP32 form (without the base58check checksum). */

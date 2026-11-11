@@ -98,6 +98,26 @@ and are refused now; only the class of the error changes.
   dcrd, and a test asserts the versions are there. Writing 0 for the stub's
   version now fails the SigHashSingle hashes at inputs 1 and 2. The library's
   output was right throughout; only the proof was missing.
+- **Two aliasing tests passed against the views they exist to rule out.** The
+  test titled "finish() is a snapshot, not a live view" compared lengths, which
+  a `subarray` view shares with a copy; it now writes through each result and
+  checks the writer and the other result did not see it. The test that
+  `ExtendedKey` hands out no view scribbled on `publicKey()`,
+  `privateKeyBytes()`, `chainCode` and `serialize()` but read back only values
+  that go through the identifier memo, which deriving two children had already
+  filled; it now reads each accessor again. Turning `Writer.finish`,
+  `publicKey()` or `privateKeyBytes()` into a view left the old suite green and
+  fails the new one.
+
+### Changed
+
+- **`ExtendedKey.address()` reads the identifier memo** instead of computing
+  `hash160` a second time, so the hash that decides where funds go comes from
+  one place. The address is the same.
+- **Three source comments no longer quote the withdrawn batching figures.**
+  `sigHashPrefixAll`, `signP2PKHInputs` and `Writer.varInt` still gave 12x at 50
+  inputs, 26x at 500 and 1.7x end to end, after the README was corrected above;
+  they now point at the README's figures rather than restating them.
 
 ## 0.4.0 — 2026-10-01
 

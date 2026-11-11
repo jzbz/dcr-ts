@@ -237,9 +237,9 @@ export class Writer {
     // Measured against the previous implementation, writing N counters: 34 ns
     // -> 10 ns per call at N=250, 43 ns -> 23 ns at N=1000 (2-3.5x). End to end
     // the gain is far smaller and this does not change the exponent — ECDSA
-    // still dominates signing, as the 1.7x figure in README.md records — but it
-    // was the last unmeasured allocation left on the serialize path after
-    // fae12d0.
+    // still dominates signing, as README.md's end-to-end batching figures show
+    // — but it was the last unmeasured allocation left on the serialize path
+    // after fae12d0.
     if (typeof v === "number") {
       // Checked before any conversion, not after: `BigInt(1.5)`, `BigInt(NaN)`
       // and `BigInt(Infinity)` throw a bare `RangeError` from the engine, which

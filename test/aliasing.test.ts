@@ -110,6 +110,11 @@ describe("parsed values never alias a caller's Buffer", () => {
     const fp = bytesToHex(parent.fingerprint());
     const id = bytesToHex(parent.identifier());
     const bFp = bytesToHex(childB.parentFingerprint);
+    const pub = bytesToHex(parent.publicKey());
+    const privBytes = bytesToHex(parent.privateKeyBytes());
+    const chain = bytesToHex(parent.chainCode);
+    const ser = bytesToHex(parent.serialize());
+    const addr = parent.address();
 
     // Scribble on every array the key hands out.
     childA.parentFingerprint[0] = 0xff;
@@ -124,6 +129,15 @@ describe("parsed values never alias a caller's Buffer", () => {
     expect(bytesToHex(parent.identifier()), "identifier").toBe(id);
     expect(bytesToHex(childB.parentFingerprint), "sibling parentFingerprint").toBe(bFp);
     expect(bytesToHex(parent.derive(2).parentFingerprint), "later child").toBe(fp);
+    // Each scribbled accessor read again. The four checks above all go through
+    // the identifier memo, which deriving childA and childB had already filled,
+    // so a view out of publicKey(), privateKeyBytes(), chainCode or serialize()
+    // would have left every one of them green.
+    expect(bytesToHex(parent.publicKey()), "publicKey").toBe(pub);
+    expect(bytesToHex(parent.privateKeyBytes()), "privateKeyBytes").toBe(privBytes);
+    expect(bytesToHex(parent.chainCode), "chainCode").toBe(chain);
+    expect(bytesToHex(parent.serialize()), "serialize").toBe(ser);
+    expect(parent.address(), "address").toBe(addr);
   });
 
   test("mutating chainCode cannot change what a key derives", () => {
