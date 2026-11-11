@@ -49,6 +49,10 @@ it; each now throws `invalid-argument` unless noted.
   real `buffer` but no `length` built a `DataView` while the bounds check
   compared against `undefined`, which is never exceeded, so reads ran unchecked
   and an absent element read as zero.
+- **`signP2PKHInputs` refuses a `toSign` that is not an array of entries.** It
+  walked any iterable, so `""` signed nothing and returned the transaction as
+  though it were done; `null` or a plain object threw a bare `TypeError`, as did
+  `null` in place of an entry.
 
 ### Fixed — the typed-error contract, at the boundaries 0.2.0 missed
 

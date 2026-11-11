@@ -1453,6 +1453,27 @@ describe("signP2PKHInputs will not silently drop a signing it was asked for", ()
     expect(partial.inputs[1]!.signatureScript.length).toBeGreaterThan(64);
   });
 
+  test("a toSign that is not a list of entries is an argument fault", () => {
+    // `""` was the one that answered: the old `for…of` walked no characters
+    // and returned the transaction unsigned, as though it were done.
+    for (const [name, v] of [
+      ["empty string", ""],
+      ["string", "ab"],
+      ["undefined", undefined],
+      ["null", null],
+      ["plain object", {}],
+      ["array holding a number", [1]],
+      ["array holding null", [null]],
+    ] as Array<[string, unknown]>) {
+      const tx = threeInputTx();
+      expect(errorCode(() => signP2PKHInputs(tx, v as never)), name).toBe("invalid-argument");
+      for (const input of tx.inputs) expect(input.signatureScript.length, name).toBe(0);
+    }
+    // An empty list is still a list, and signs nothing.
+    const tx = threeInputTx();
+    expect(signP2PKHInputs(tx, []).serialize()).toEqual(threeInputTx().serialize());
+  });
+
   test("an entry refused late leaves no input half-signed", () => {
     // Each script used to be assigned as soon as it was built, so a fault in the
     // last entry left the earlier inputs signed and the rest not. Entry 0 is

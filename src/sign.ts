@@ -238,6 +238,20 @@ export function signP2PKHInputs(
   hashType: SigHashType | number = SigHashType.All,
 ): Transaction {
   assertSignableSigHashType(hashType);
+  // Proven an array of entries before it is read. The loop below used to be a
+  // `for…of`, which walked any iterable: `""` signed nothing and returned the
+  // transaction as though it were done, and a string's characters destructured
+  // to entries with no `idx`. Building every script before assigning any made
+  // it a `.map`, which a string does not have, so the same `""` became a bare
+  // TypeError — as `null` or a plain object already were.
+  if (!Array.isArray(toSign)) {
+    throw err("invalid-argument", "signP2PKHInputs", `toSign must be an array, got ${typeName(toSign)}`);
+  }
+  for (const [i, entry] of toSign.entries()) {
+    if (typeof entry !== "object" || entry === null) {
+      throw err("invalid-argument", "signP2PKHInputs", `toSign[${i}] must be an object, got ${typeName(entry)}`);
+    }
+  }
   // A repeated `idx` used to let the last entry win: the earlier signature was
   // computed and thrown away, and the input the caller meant to cover with the
   // mistyped entry kept its empty signature script — N signings asked for, N-1
