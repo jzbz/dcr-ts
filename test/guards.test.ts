@@ -876,6 +876,64 @@ describe("typed errors", () => {
     }
   });
 
+  test("an object's own Symbol.toStringTag cannot write the message", () => {
+    // The third way in, after a string echoed as-is and an object's `toString`:
+    // a rejected value is named through `Object.prototype.toString`, which reads
+    // `Symbol.toStringTag` off the value itself. A data property put the whole
+    // tag into the message, an accessor did the same, and one that throws
+    // replaced the `DcrError` with whatever it threw.
+    const INJ = "x\n2026-01-01 FAKE LOG LINE \u001b[31m";
+    const hostile: Array<[string, object]> = [
+      ["data property", { [Symbol.toStringTag]: INJ + "A".repeat(5000) }],
+      ["accessor", { get [Symbol.toStringTag]() { return INJ; } }],
+      ["throwing accessor", { get [Symbol.toStringTag](): string { throw new Error("from the caller's getter"); } }],
+    ];
+    for (const [how, v] of hostile) {
+      const calls: Array<[string, () => unknown]> = [
+        ["base58Decode", () => base58Decode(v as unknown as string)],
+        ["dcrToAtoms", () => dcrToAtoms(v as unknown as string)],
+        // Through `shown`, which hands anything that is not a primitive on.
+        ["hardened", () => hardened(v as unknown as number)],
+      ];
+      for (const [who, fn] of calls) {
+        let caught: unknown;
+        try {
+          fn();
+        } catch (e) {
+          caught = e;
+        }
+        expect(caught, `${who}, ${how}`).toBeInstanceOf(DcrError);
+        const message = (caught as DcrError).message;
+        // eslint-disable-next-line no-control-regex
+        expect(message, `${who}, ${how}: ${JSON.stringify(message).slice(0, 120)}`).not.toMatch(/[\u0000-\u001f\u007f]/);
+        expect(message.length, `${who}, ${how} message length`).toBeLessThan(200);
+        expect(message, `${who}, ${how}`).toContain("got object");
+      }
+    }
+
+    // Honest values keep the names they had, built-in tags with a space or a
+    // dot in them included.
+    const named: Array<[unknown, string]> = [
+      [new Map(), "got map"],
+      [new ArrayBuffer(4), "got arraybuffer"],
+      [new Int8Array(4), "got int8array"],
+      [[].values(), "got array iterator"],
+      [new Intl.Collator(), "got intl.collator"],
+      [null, "got null"],
+      [undefined, "got undefined"],
+      [7, "got number"],
+    ];
+    for (const [v, expected] of named) {
+      let message = "";
+      try {
+        base58Decode(v as string);
+      } catch (e) {
+        message = (e as DcrError).message;
+      }
+      expect(message, expected).toContain(expected);
+    }
+  });
+
   test("the guards a mutation could delete unnoticed", () => {
     // Each assertion here corresponds to a guard that could be removed from
     // src/ with the entire suite still passing. Grouped rather than scattered

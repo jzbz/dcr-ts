@@ -81,6 +81,14 @@ export function isBytes(v: unknown): v is Uint8Array {
 }
 
 /**
+ * What a type name looks like: a letter, then at most 31 more letters or digits,
+ * each allowed one space, dot or hyphen in front of it. Wide enough for every
+ * built-in tag — `Array Iterator`, `Intl.Collator`, `Async-from-Sync Iterator` —
+ * and too narrow for a control character or a second line.
+ */
+const TYPE_NAME = /^[A-Za-z](?:[ .-]?[A-Za-z0-9]){0,31}$/;
+
+/**
  * Name a rejected argument in an error message, without interpolating its value.
  *
  * Lives here rather than in `keys.ts` because every foreign boundary in the
@@ -88,7 +96,20 @@ export function isBytes(v: unknown): v is Uint8Array {
  * module low enough in the import graph for all of them to reach.
  */
 export function typeName(v: unknown): string {
-  return Object.prototype.toString.call(v).slice(8, -1).toLowerCase();
+  // `Object.prototype.toString` builds its answer from the value's own
+  // `Symbol.toStringTag` — a data property, an inherited one or an accessor —
+  // so on its own this let an object write the message after all: newlines, an
+  // ESC, any amount of text, or whatever a throwing getter threw in place of
+  // the `DcrError` being built. The tag is still what tells a `Map` from an
+  // `ArrayBuffer`, so it is read, but only believed when it has the shape of a
+  // type name; anything else is an object and is called one.
+  let tag: string;
+  try {
+    tag = Object.prototype.toString.call(v).slice(8, -1);
+  } catch {
+    return "object";
+  }
+  return TYPE_NAME.test(tag) ? tag.toLowerCase() : "object";
 }
 
 /** Longest run of a caller's own text repeated back in an error message. */
