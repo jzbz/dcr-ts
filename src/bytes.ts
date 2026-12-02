@@ -364,7 +364,7 @@ export class Reader {
   bytes(n: number): Uint8Array {
     // A negative or fractional length would slip past `need` (which only checks
     // the upper bound), read nothing, and then rewind the offset.
-    if (!Number.isInteger(n) || n < 0) throw err(Number.isInteger(n) ? "out-of-range" : "not-an-integer", "Reader.bytes", `bad length ${n}`);
+    if (!Number.isInteger(n) || n < 0) throw err(Number.isInteger(n) ? "out-of-range" : "not-an-integer", "Reader.bytes", `bad length ${shown(n)}`);
     this.need(n);
     const out = copyOf(this.data, this.off, n);
     this.off += n;
