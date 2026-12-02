@@ -9,7 +9,8 @@ import {
   Transaction,
   TxTree,
 } from "../src/tx.js";
-import { Reader } from "../src/bytes.js";
+import { Reader, Writer } from "../src/bytes.js";
+import { blake256 } from "../src/hash.js";
 import { calcSignatureHash, sigHashPrefixAll, SigHashType } from "../src/sighash.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import {
@@ -461,6 +462,29 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
     expect(() => calcSignatureHash(outScript, 0x01, tx, 0, new Uint8Array(31))).toThrow(
       /must be 32 bytes/,
     );
+  });
+
+  test("witness preimage matches explicit Writer assembly across the 3-byte varint boundary", () => {
+    // Exercises inputs.length >= 0xfd (260 inputs) and subScript.length >= 0xfd (260 bytes).
+    const tx = nInOut(260);
+    const cached = sigHashPrefixAll(tx);
+    const bigScript = new Uint8Array(260).fill(0x51); // 260 OP_1s, parses cleanly
+    for (const idx of [0, 130, 259]) {
+      const ww = new Writer();
+      ww.u32(packVersion(tx.version, 3)).varInt(tx.inputs.length);
+      for (let i = 0; i < tx.inputs.length; i++) {
+        if (i === idx) ww.varBytes(bigScript);
+        else ww.varInt(0);
+      }
+      const witnessHash = blake256(ww.finish());
+      const expected = blake256(
+        new Writer().u32(SigHashType.All).bytes(cached).bytes(witnessHash).finish(),
+      );
+      expect(
+        bytesToHex(calcSignatureHash(bigScript, SigHashType.All, tx, idx, cached)),
+        `idx=${idx}`,
+      ).toBe(bytesToHex(expected));
+    }
   });
 
   test("signP2PKHInputs is byte-identical to signing one at a time", () => {

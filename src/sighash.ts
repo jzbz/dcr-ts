@@ -26,6 +26,37 @@ export enum SigHashType {
 const SIG_HASH_MASK = 0x1f;
 const SIG_HASH_SERIALIZE_PREFIX = 1;
 const SIG_HASH_SERIALIZE_WITNESS = 3;
+const FINAL_PREIMAGE = new Uint8Array(68);
+
+function writeU32LE(buf: Uint8Array, off: number, v: number): void {
+  buf[off] = v & 0xff;
+  buf[off + 1] = (v >>> 8) & 0xff;
+  buf[off + 2] = (v >>> 16) & 0xff;
+  buf[off + 3] = (v >>> 24) & 0xff;
+}
+
+/** Byte width of a compact-size varint for a JS array/buffer length (<= 2^32-1). */
+function varIntLen(n: number): number {
+  if (n < 0xfd) return 1;
+  if (n <= 0xffff) return 3;
+  return 5;
+}
+
+function writeVarInt(buf: Uint8Array, off: number, n: number): number {
+  if (n < 0xfd) {
+    buf[off] = n;
+    return off + 1;
+  }
+  if (n <= 0xffff) {
+    buf[off] = 0xfd;
+    buf[off + 1] = n & 0xff;
+    buf[off + 2] = (n >>> 8) & 0xff;
+    return off + 3;
+  }
+  buf[off] = 0xfe;
+  writeU32LE(buf, off + 1, n);
+  return off + 5;
+}
 
 /**
  * True when `hashType` is one dcrd's script engine will accept, i.e. the six
@@ -229,18 +260,23 @@ export function calcSignatureHash(
   }
 
   // ---- Witness hash ----
-  const ww = new Writer();
-  ww.u32(packVersion(tx.version, SIG_HASH_SERIALIZE_WITNESS));
-  ww.varInt(inputs.length);
-  for (let i = 0; i < inputs.length; i++) {
-    // Only the signed input commits to the sub script; the rest commit to nil.
-    if (i === signInIdx) ww.varBytes(subScript);
-    else ww.varInt(0);
-  }
-  const witnessHash = blake256(ww.finish());
+  // Every unsigned input commits to a single 0x00 varint, which a newly
+  // allocated Uint8Array already contains. Sizing the buffer once and writing
+  // only the header and signed input's subScript avoids an O(N) JS loop,
+  // growable Writer reallocations, and a final .finish() copy.
+  const witVersion = packVersion(tx.version, SIG_HASH_SERIALIZE_WITNESS);
+  const witLen =
+    4 + varIntLen(inputs.length) + (inputs.length - 1) + varIntLen(subScript.length) + subScript.length;
+  const wit = new Uint8Array(witLen);
+  writeU32LE(wit, 0, witVersion);
+  let off = writeVarInt(wit, 4, inputs.length) + signInIdx;
+  off = writeVarInt(wit, off, subScript.length);
+  wit.set(subScript, off);
+  const witnessHash = blake256(wit);
 
   // ---- Final hash ----
-  const fw = new Writer();
-  fw.u32(hashType >>> 0).bytes(prefixHash).bytes(witnessHash);
-  return blake256(fw.finish());
+  writeU32LE(FINAL_PREIMAGE, 0, hashType >>> 0);
+  FINAL_PREIMAGE.set(prefixHash, 4);
+  FINAL_PREIMAGE.set(witnessHash, 36);
+  return blake256(FINAL_PREIMAGE);
 }
