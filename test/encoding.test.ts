@@ -515,13 +515,18 @@ describe("WIF", () => {
 });
 
 describe("addressFromPkScript", () => {
-  test("matches dcrd stdscript.ExtractAddrsV0 across all networks and templates", () => {
+  test("matches dcrd stdscript.ExtractAddrs across all networks, templates and script versions", () => {
     for (const [name, network] of Object.entries(networks)) {
       const cases = nonEmpty(vectors.pkScriptAddrs[name]!, `pkScriptAddrs.${name}`);
+      // Not only version 0: the fixture must carry dcrd's answer for others too.
+      expect(cases.some((c) => c.scriptVersion !== 0), `${name} has non-zero versions`).toBe(true);
       for (const c of cases) {
         const script = hexToBytes(c.script);
-        const got = addressFromPkScript(script, network);
+        const got = addressFromPkScript(script, network, c.scriptVersion);
         expect(got, `${name} ${c.label}`).toBe(c.address);
+        // dcrd answers nothing for a script version other than 0, whatever
+        // the bytes are.
+        if (c.scriptVersion !== 0) expect(c.address, `${name} ${c.label} dcrd`).toBeNull();
         // Round-trip every recognised address back through addressToScript.
         if (c.address !== null) {
           expect(bytesToHex(addressToScript(c.address, network)), `${name} ${c.label} round-trip`).toBe(
@@ -532,6 +537,45 @@ describe("addressFromPkScript", () => {
     }
   });
 
+  test("a script version other than 0 is never an address", () => {
+    // dcrd executes a script of any version but 0 as an unconditional success,
+    // so such an output can be spent by anyone, whatever its bytes look like. A
+    // P2PKH-shaped script under version 1 is not a payment to that hash, and a
+    // watcher that credited it would be crediting coins the sender can take
+    // straight back. The version is therefore a required argument, taken from
+    // the output; dcrd's ExtractAddrs takes it the same way and answers nothing.
+    const a = vectors.keys.addresses.mainnet!;
+    const p2pkh = hexToBytes(a.p2pkh_script);
+    expect(addressFromPkScript(p2pkh, networks.mainnet, 0)).toBe(a.p2pkh);
+    for (const version of [1, 2, 0xffff]) {
+      expect(addressFromPkScript(p2pkh, networks.mainnet, version), `version ${version}`).toBeNull();
+    }
+    // Every template, not only P2PKH: nothing is an address under version 1.
+    for (const c of nonEmpty(vectors.pkScriptAddrs.mainnet!, "pkScriptAddrs.mainnet")) {
+      expect(addressFromPkScript(hexToBytes(c.script), networks.mainnet, 1), `${c.label} under version 1`).toBeNull();
+    }
+    // Leaving it out is refused, not read as 0: the mistake this guards
+    // against is exactly not having thought about it.
+    const omitted = addressFromPkScript as unknown as (s: Uint8Array, n: typeof networks.mainnet) => unknown;
+    expect(errorCode(() => omitted(p2pkh, networks.mainnet))).toBe("invalid-argument");
+    for (const bad of [null, "0", 0n, true, {}]) {
+      expect(
+        errorCode(() => addressFromPkScript(p2pkh, networks.mainnet, bad as unknown as number)),
+        `version ${String(bad)}`,
+      ).toBe("invalid-argument");
+    }
+    for (const bad of [0.5, NaN, Infinity]) {
+      expect(errorCode(() => addressFromPkScript(p2pkh, networks.mainnet, bad)), `version ${bad}`).toBe(
+        "not-an-integer",
+      );
+    }
+    for (const bad of [-1, 0x10000]) {
+      expect(errorCode(() => addressFromPkScript(p2pkh, networks.mainnet, bad)), `version ${bad}`).toBe(
+        "out-of-range",
+      );
+    }
+  });
+
   test("returns null for bare P2PK scripts with off-curve keys across all suites", () => {
     // Off-curve compressed secp256k1 key (X = field prime p) for ECDSA and Schnorr.
     const badSecp = hexToBytes("02fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
@@ -539,14 +583,14 @@ describe("addressFromPkScript", () => {
     badEcdsaP2pk[0] = 0x21;
     badEcdsaP2pk.set(badSecp, 1);
     badEcdsaP2pk[34] = 0xac;
-    expect(addressFromPkScript(badEcdsaP2pk, networks.mainnet)).toBeNull();
+    expect(addressFromPkScript(badEcdsaP2pk, networks.mainnet, 0)).toBeNull();
 
     const badSchnorrP2pk = new Uint8Array(36);
     badSchnorrP2pk[0] = 0x21;
     badSchnorrP2pk.set(badSecp, 1);
     badSchnorrP2pk[34] = 0x52;
     badSchnorrP2pk[35] = 0xbe;
-    expect(addressFromPkScript(badSchnorrP2pk, networks.mainnet)).toBeNull();
+    expect(addressFromPkScript(badSchnorrP2pk, networks.mainnet, 0)).toBeNull();
 
     // Off-curve Ed25519 key (Y = 2 has no matching X on Ed25519).
     const badEdP2pk = new Uint8Array(35);
@@ -554,36 +598,36 @@ describe("addressFromPkScript", () => {
     badEdP2pk[1] = 0x02;
     badEdP2pk[33] = 0x51;
     badEdP2pk[34] = 0xbe;
-    expect(addressFromPkScript(badEdP2pk, networks.mainnet)).toBeNull();
+    expect(addressFromPkScript(badEdP2pk, networks.mainnet, 0)).toBeNull();
 
     // Odd-Y (0x03-prefixed) bare P2PK Schnorr round-trips cleanly too.
     const oddPub = hexToBytes(vectors.keys.addresses.mainnet!.pubkeyAddrOddY_script).subarray(1, 34);
     expect(oddPub[0]).toBe(0x03);
     const oddSchnorrAddr = pubKeySchnorrAddress(oddPub, networks.mainnet);
     expect(
-      addressFromPkScript(addressToScript(oddSchnorrAddr, networks.mainnet), networks.mainnet),
+      addressFromPkScript(addressToScript(oddSchnorrAddr, networks.mainnet), networks.mainnet, 0),
     ).toBe(oddSchnorrAddr);
   });
 
   test("differs from addressFromScript, which hashes a redeem script into P2SH", () => {
     const a = vectors.keys.addresses.mainnet!;
     const p2pkhScript = hexToBytes(a.p2pkh_script);
-    expect(addressFromPkScript(p2pkhScript, networks.mainnet)).toBe(a.p2pkh);
+    expect(addressFromPkScript(p2pkhScript, networks.mainnet, 0)).toBe(a.p2pkh);
     expect(addressFromScript(p2pkhScript, networks.mainnet)).toBe(a.p2sh);
-    expect(addressFromPkScript(p2pkhScript, networks.mainnet)).not.toBe(
+    expect(addressFromPkScript(p2pkhScript, networks.mainnet, 0)).not.toBe(
       addressFromScript(p2pkhScript, networks.mainnet),
     );
   });
 
   test("rejects non-byte scripts and invalid networks with typed errors", () => {
     const p2pkhScript = hexToBytes(vectors.keys.addresses.mainnet!.p2pkh_script);
-    expect(errorCode(() => addressFromPkScript("76a9" as unknown as Uint8Array, networks.mainnet))).toBe(
+    expect(errorCode(() => addressFromPkScript("76a9" as unknown as Uint8Array, networks.mainnet, 0))).toBe(
       "invalid-argument",
     );
-    expect(errorCode(() => addressFromPkScript(null as unknown as Uint8Array, networks.mainnet))).toBe(
+    expect(errorCode(() => addressFromPkScript(null as unknown as Uint8Array, networks.mainnet, 0))).toBe(
       "invalid-argument",
     );
-    expect(errorCode(() => addressFromPkScript(p2pkhScript, null as unknown as typeof networks.mainnet))).toBe(
+    expect(errorCode(() => addressFromPkScript(p2pkhScript, null as unknown as typeof networks.mainnet, 0))).toBe(
       "invalid-argument",
     );
   });

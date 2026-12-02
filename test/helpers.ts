@@ -166,10 +166,13 @@ export interface DcrdVectors {
     sigScript: string;
     pubkey: string;
   };
-  /** Standard v0 pkScript -> address verdicts from dcrd's stdscript.ExtractAddrsV0. */
+  /**
+   * pkScript -> address verdicts from dcrd's stdscript.ExtractAddrs, which takes
+   * the script version and answers nothing for any but 0.
+   */
   pkScriptAddrs: Record<
     string,
-    Array<{ label: string; script: string; address: string | null }>
+    Array<{ label: string; script: string; scriptVersion: number; address: string | null }>
   >;
 }
 

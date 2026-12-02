@@ -83,6 +83,23 @@ else, and which functions carry it is worth stating precisely:
   cap it yourself first: `maxBase58Length(n)` gives the ceiling for an `n`-byte
   payload, and it is what the bounded decoders above use.
 
+### A script only means something at version 0
+
+Every output carries a 16-bit script version beside its script
+(`TxOutput.version`). Only version 0 is defined. dcrd's script engine runs a
+script of any other version as an unconditional success, so such an output can
+be spent by anyone, whatever its bytes look like: a P2PKH-shaped script under
+version 1 is not a payment to that hash.
+
+`addressFromPkScript` takes the version as a required argument and answers
+`null` unless it is 0, as dcrd's `stdscript.ExtractAddrs` does. The classifiers
+in `script.ts` — `classifyScript`, `extractHash160`, `isPayToPubKeyHash`,
+`isPayToScriptHash`, `isNullDataScript` and `extractNullData` — are handed only
+the script bytes and answer as though the version were 0. Before treating one
+of their answers as "this output pays that hash", check `output.version === 0`
+yourself. Anything that credits a deposit on the strength of an output's script
+and skips that check will credit coins their sender can take straight back.
+
 ### Out of scope
 
 The library does not implement, and will not protect you from getting wrong:

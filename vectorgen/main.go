@@ -912,40 +912,54 @@ func main() {
 		"pubkey":       hx(pkComp),
 	}
 
-	// ---- pkScript -> address extraction (stdscript.ExtractAddrsV0) ----
-	// Pin addressFromPkScript against dcrd's ExtractAddrsV0 for all seven
+	// ---- pkScript -> address extraction (stdscript.ExtractAddrs) ----
+	// Pin addressFromPkScript against dcrd's ExtractAddrs for all seven
 	// single-address payment templates plus non-payment/invalid scripts.
+	//
+	// ExtractAddrs rather than ExtractAddrsV0, so the script version is part of
+	// the question. Only version 0 scripts are defined; the engine runs every
+	// other version as an unconditional success, which makes such an output
+	// spendable by anyone, and ExtractAddrs accordingly answers nothing for it
+	// however much its bytes look like a payment. The cases under a non-zero
+	// version exist to pin that.
 	pkScriptAddrs := map[string][]map[string]interface{}{}
 	for name, p := range nets {
 		a := addrs[name]
 		cases := []struct {
-			label  string
-			script []byte
+			label   string
+			script  []byte
+			version uint16
 		}{
-			{"p2pkh", mustHex(a["p2pkh_script"].(string))},
-			{"p2pkh_ed25519", mustHex(a["p2pkh_ed25519_script"].(string))},
-			{"p2pkh_schnorr", mustHex(a["p2pkh_schnorr_script"].(string))},
-			{"p2sh", mustHex(a["p2sh_script"].(string))},
-			{"pubkey_ecdsa", mustHex(a["pubkeyAddr_script"].(string))},
-			{"pubkey_ecdsa_oddY", mustHex(a["pubkeyAddrOddY_script"].(string))},
-			{"pubkey_ed25519", mustHex(a["pubkeyAddrEd25519_script"].(string))},
-			{"pubkey_schnorr", mustHex(a["pubkeyAddrSchnorr_script"].(string))},
-			{"nulldata", mustHex("6a04deadbeef")},
-			{"empty", []byte{}},
+			{"p2pkh", mustHex(a["p2pkh_script"].(string)), 0},
+			{"p2pkh_ed25519", mustHex(a["p2pkh_ed25519_script"].(string)), 0},
+			{"p2pkh_schnorr", mustHex(a["p2pkh_schnorr_script"].(string)), 0},
+			{"p2sh", mustHex(a["p2sh_script"].(string)), 0},
+			{"pubkey_ecdsa", mustHex(a["pubkeyAddr_script"].(string)), 0},
+			{"pubkey_ecdsa_oddY", mustHex(a["pubkeyAddrOddY_script"].(string)), 0},
+			{"pubkey_ed25519", mustHex(a["pubkeyAddrEd25519_script"].(string)), 0},
+			{"pubkey_schnorr", mustHex(a["pubkeyAddrSchnorr_script"].(string)), 0},
+			{"nulldata", mustHex("6a04deadbeef"), 0},
+			{"empty", []byte{}, 0},
 			// Invalid secp256k1 point (all zeros after 0x02 prefix) in a P2PK shape.
-			{"invalid_p2pk_ecdsa", append(append([]byte{0x21, 0x02}, make([]byte, 32)...), 0xac)},
+			{"invalid_p2pk_ecdsa", append(append([]byte{0x21, 0x02}, make([]byte, 32)...), 0xac), 0},
+			// The same bytes as above under a script version that is not 0.
+			{"p2pkh_version1", mustHex(a["p2pkh_script"].(string)), 1},
+			{"p2sh_version1", mustHex(a["p2sh_script"].(string)), 1},
+			{"pubkey_ecdsa_version2", mustHex(a["pubkeyAddr_script"].(string)), 2},
+			{"p2pkh_version65535", mustHex(a["p2pkh_script"].(string)), 0xffff},
 		}
 		entries := make([]map[string]interface{}, 0, len(cases))
 		for _, c := range cases {
-			_, extracted := stdscript.ExtractAddrsV0(c.script, p)
+			_, extracted := stdscript.ExtractAddrs(c.version, c.script, p)
 			var addr interface{}
 			if len(extracted) == 1 {
 				addr = extracted[0].String()
 			}
 			entries = append(entries, map[string]interface{}{
-				"label":   c.label,
-				"script":  hx(c.script),
-				"address": addr,
+				"label":         c.label,
+				"script":        hx(c.script),
+				"scriptVersion": c.version,
+				"address":       addr,
 			})
 		}
 		pkScriptAddrs[name] = entries

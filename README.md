@@ -194,8 +194,10 @@ tx.inputs[0]!.signatureScript = signatureScriptFromCompact(compactSig, compresse
 const opReturn = nullDataScript(payload);
 const decoded = extractNullData(opReturn);
 
-// Decode a standard output pkScript back to its address
-const addr = addressFromPkScript(prevScript, mainnet);
+// Decode an output's pkScript back to its address. The output's script version
+// is required: anything but 0 is spendable by anyone and decodes to null.
+const out = tx.outputs[0]!;
+const addr = addressFromPkScript(out.pkScript, mainnet, out.version);
 ```
 
 ## Hardened derivation is not plain BIP32

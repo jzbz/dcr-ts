@@ -534,7 +534,7 @@ export function addressToScript(address: string, network: Network): Uint8Array {
 /**
  * Decode a standard version-0 payment `pkScript` back into an address for
  * `network`, or return `null` if the script is not a recognised single-address
- * payment template.
+ * payment template or `scriptVersion` is not 0.
  *
  * Inverse of {@link addressToScript} for all seven templates it produces:
  * P2PKH (secp256k1 ECDSA, Ed25519, secp256k1 Schnorr), P2SH, and bare P2PK
@@ -542,14 +542,48 @@ export function addressToScript(address: string, network: Network): Uint8Array {
  * `OP_RETURN`, multi-sig, stake, treasury, non-standard scripts, or bare P2PK
  * scripts whose embedded key is not a valid curve point.
  *
+ * `scriptVersion` is **required**, and is the output's own: `TxOutput.version`,
+ * the 16-bit field serialized beside the script. Only version 0 scripts mean
+ * anything yet. dcrd's script engine treats every other version as an
+ * unconditional success, so an output carrying one can be spent by anyone,
+ * whatever its bytes look like — a P2PKH-shaped script under version 1 is not
+ * a payment to that hash. Anything other than 0 therefore answers `null`, as
+ * dcrd's `stdscript.ExtractAddrs` answers nothing. It is an argument rather
+ * than a caller's precondition for the reason `network` is one on
+ * {@link addressToScript}: the check that matters is the one that is easy to
+ * leave out, and a deposit watcher that left it out would credit coins their
+ * sender can take straight back.
+ *
  * Do not confuse this with {@link addressFromScript}, which hashes a *redeem
  * script* to derive a P2SH address rather than decoding an output's `pkScript`.
  */
-export function addressFromPkScript(pkScript: Uint8Array, network: Network): string | null {
+export function addressFromPkScript(
+  pkScript: Uint8Array,
+  network: Network,
+  scriptVersion: number,
+): string | null {
   if (!isBytes(pkScript)) {
     throw err("invalid-argument", "addressFromPkScript", `pkScript must be a Uint8Array, got ${typeName(pkScript)}`);
   }
   assertNetwork(network, "addressFromPkScript");
+  // Checked at runtime and not defaulted: a JavaScript caller, or one compiled
+  // against a stale `.d.ts`, can still pass nothing, and reading that as 0 is
+  // the silent fallback this parameter exists to rule out.
+  if (typeof scriptVersion !== "number") {
+    throw err(
+      "invalid-argument",
+      "addressFromPkScript",
+      `scriptVersion must be a number, got ${typeName(scriptVersion)} (pass the output's version)`,
+    );
+  }
+  if (!Number.isInteger(scriptVersion) || scriptVersion < 0 || scriptVersion > 0xffff) {
+    throw err(
+      Number.isInteger(scriptVersion) ? "out-of-range" : "not-an-integer",
+      "addressFromPkScript",
+      `scriptVersion must be an integer in 0..2^16-1, got ${shown(scriptVersion)}`,
+    );
+  }
+  if (scriptVersion !== 0) return null;
 
   const classified = classifyScript(pkScript);
   if (classified) {

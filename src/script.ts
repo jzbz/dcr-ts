@@ -5,6 +5,12 @@
  *
  * This is deliberately not a full script engine — it covers the templates a
  * wallet needs to build and recognise: P2PKH, P2SH, bare P2PK and `OP_RETURN`.
+ *
+ * Everything here reads and writes **version 0** scripts, and the classifiers
+ * are handed only the bytes: they cannot see an output's script version, and
+ * answer as though it were 0. An output of any other version can be spent by
+ * anyone, so check `TxOutput.version === 0` before trusting what a classifier
+ * says about it; SECURITY.md has the detail.
  */
 import { err } from "./errors.js";
 import { copyOf, isBytes, shown, typeName } from "./bytes.js";
