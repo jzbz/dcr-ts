@@ -542,6 +542,14 @@ export function addressToScript(address: string, network: Network): Uint8Array {
  * `OP_RETURN`, multi-sig, stake, treasury, non-standard scripts, or bare P2PK
  * scripts whose embedded key is not a valid curve point.
  *
+ * That is narrower than dcrd's `stdscript.ExtractAddrs`, deliberately. dcrd
+ * also returns an address for a bare P2PK script holding an *uncompressed*
+ * key (the address of the compressed form, which {@link addressToScript} turns
+ * back into a different script), for a stake- or treasury-tagged P2PKH or P2SH
+ * script, and for a multi-signature script with one valid key. All three are
+ * `null` here, so that whatever is returned maps back to the very script it
+ * came from.
+ *
  * `scriptVersion` is **required**, and is the output's own: `TxOutput.version`,
  * the 16-bit field serialized beside the script. Only version 0 scripts mean
  * anything yet. dcrd's script engine treats every other version as an

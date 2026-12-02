@@ -515,14 +515,32 @@ describe("WIF", () => {
 });
 
 describe("addressFromPkScript", () => {
+  // The shapes dcrd's ExtractAddrs returns one address for and addressFromPkScript
+  // answers null for, deliberately: it is the inverse of addressToScript and
+  // nothing wider. An uncompressed key in a bare pay-to-pubkey script (dcrd
+  // reports the address of the compressed form, which encodes back to a
+  // different script), a stake-tagged P2PKH, and a one-key multi-signature
+  // script. dcrd's answers are in the fixture; see the README's divergences.
+  const DCRD_ONLY = new Set(["pubkey_ecdsa_uncompressed", "stake_submission_p2pkh", "multisig_1of1"]);
+
   test("matches dcrd stdscript.ExtractAddrs across all networks, templates and script versions", () => {
     for (const [name, network] of Object.entries(networks)) {
       const cases = nonEmpty(vectors.pkScriptAddrs[name]!, `pkScriptAddrs.${name}`);
       // Not only version 0: the fixture must carry dcrd's answer for others too.
       expect(cases.some((c) => c.scriptVersion !== 0), `${name} has non-zero versions`).toBe(true);
+      // Present in every network's cases, so none of the three can drop out of
+      // the fixture unnoticed.
+      for (const label of DCRD_ONLY) {
+        expect(cases.some((c) => c.label === label), `${name} has ${label}`).toBe(true);
+      }
       for (const c of cases) {
         const script = hexToBytes(c.script);
         const got = addressFromPkScript(script, network, c.scriptVersion);
+        if (DCRD_ONLY.has(c.label)) {
+          expect(c.address, `${name} ${c.label}: dcrd returns an address`).not.toBeNull();
+          expect(got, `${name} ${c.label}: dcr-ts does not`).toBeNull();
+          continue;
+        }
         expect(got, `${name} ${c.label}`).toBe(c.address);
         // dcrd answers nothing for a script version other than 0, whatever
         // the bytes are.

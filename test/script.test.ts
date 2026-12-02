@@ -211,7 +211,21 @@ describe("OP_RETURN null-data scripts", () => {
   });
 
   test("isNullDataScript and extractNullData match dcrd IsNullDataScriptV0", () => {
-    for (const v of nonEmpty(vectors.nullData.classify, "nullData.classify")) {
+    // The one script on which the two are meant to disagree: dcrd accepts
+    // OP_RETURN OP_RESERVED and this library does not. dcrd's verdict comes
+    // from the fixture like every other, so the divergence is measured against
+    // what dcrd says rather than against what a comment says it says.
+    const diverges = new Set(["6a50"]);
+    const cases = nonEmpty(vectors.nullData.classify, "nullData.classify");
+    for (const script of diverges) {
+      const v = cases.find((c) => c.script === script);
+      expect(v, `${script} is in the fixture`).toBeDefined();
+      expect(v!.isNullData, `dcrd accepts ${script}`).toBe(true);
+      expect(isNullDataScript(hexToBytes(script)), `dcr-ts refuses ${script}`).toBe(false);
+      expect(extractNullData(hexToBytes(script)), `dcr-ts refuses ${script}`).toBeNull();
+    }
+    for (const v of cases) {
+      if (diverges.has(v.script)) continue;
       const script = hexToBytes(v.script);
       expect(isNullDataScript(script), `script=${v.script.slice(0, 24)}`).toBe(v.isNullData);
       const data = extractNullData(script);

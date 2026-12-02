@@ -862,6 +862,12 @@ func main() {
 		"6a4d0101" + strings.Repeat("aa", 257),
 		"6a4e0c000000" + strings.Repeat("aa", 12),
 		"6a61",
+		// OP_RETURN OP_RESERVED. dcrd answers true: its canonical-push check
+		// passes any opcode up to OP_16 and OP_RESERVED (0x50) is below it,
+		// though it pushes nothing. dcr-ts answers false on purpose; the case
+		// is here so that the divergence is against dcrd's recorded answer
+		// rather than against a belief about it.
+		"6a50",
 		"6a5151",
 		"6a04dead",
 		"6a4c",
@@ -942,6 +948,15 @@ func main() {
 			{"empty", []byte{}, 0},
 			// Invalid secp256k1 point (all zeros after 0x02 prefix) in a P2PK shape.
 			{"invalid_p2pk_ecdsa", append(append([]byte{0x21, 0x02}, make([]byte, 32)...), 0xac), 0},
+			// Three shapes dcrd returns one address for and dcr-ts answers null
+			// for, on purpose: addressFromPkScript is the inverse of
+			// addressToScript and nothing wider. An uncompressed key in a bare
+			// pay-to-pubkey script (dcrd reports the address of the compressed
+			// form, which encodes back to a different script), a stake-tagged
+			// P2PKH, and a multi-signature script with one key.
+			{"pubkey_ecdsa_uncompressed", append(append([]byte{txscript.OP_DATA_65}, pkUncomp...), txscript.OP_CHECKSIG), 0},
+			{"stake_submission_p2pkh", append([]byte{txscript.OP_SSTX}, mustHex(a["p2pkh_script"].(string))...), 0},
+			{"multisig_1of1", append(append([]byte{txscript.OP_1, txscript.OP_DATA_33}, pkComp...), txscript.OP_1, txscript.OP_CHECKMULTISIG), 0},
 			// The same bytes as above under a script version that is not 0.
 			{"p2pkh_version1", mustHex(a["p2pkh_script"].(string)), 1},
 			{"p2sh_version1", mustHex(a["p2sh_script"].(string)), 1},

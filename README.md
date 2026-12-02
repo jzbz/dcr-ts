@@ -253,7 +253,7 @@ make them disagree (`hd.leadingZero` in the fixture).
 Byte-exactness is the goal everywhere it is achievable, and every serialization
 this library produces is pinned against dcrd-generated vectors. But byte formats
 are not the whole contract: two implementations can agree on every byte they
-*emit* and still disagree on what they *accept*. Five accept/reject divergences
+*emit* and still disagree on what they *accept*. Six accept/reject divergences
 are deliberate. Each one fails closed — this library rejects something dcrd
 takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
 
@@ -284,6 +284,14 @@ takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
   returns `true` for `0x6a 0x50` even though `OP_RESERVED` pushes no data and
   `ProvablyPruneableScriptV0` never emits it. Rejecting it keeps
   `isNullDataScript(s)` equivalent to `extractNullData(s) !== null`.
+- **`addressFromPkScript` recognises fewer scripts than dcrd's `ExtractAddrs`.**
+  It answers `null` for three shapes dcrd returns an address for: a bare
+  pay-to-pubkey script holding an *uncompressed* key (dcrd reports the address
+  of the compressed form, which `addressToScript` would turn back into a
+  different script), a stake- or treasury-tagged P2PKH or P2SH script, and a
+  multi-signature script with a single valid key. It is the inverse of
+  `addressToScript` and nothing wider, so every address it returns maps back to
+  the script it was given.
 - **`Transaction.fromBytes` applies no input/output count caps.** This one is the
   exception to the pattern above: it is *more* permissive than dcrd, which
   rejects counts over `maxTxInPerMessage` (780336) or `maxTxOutPerMessage`

@@ -1136,6 +1136,10 @@
         "script": "6a61"
       },
       {
+        "isNullData": true,
+        "script": "6a50"
+      },
+      {
         "isNullData": false,
         "script": "6a5151"
       },
@@ -1231,6 +1235,24 @@
         "scriptVersion": 0
       },
       {
+        "address": "DkM3BXSViucqW4mcMXAH7hXeeW1gQwZeoKEQRcKqqNC2K9LSYSqsD",
+        "label": "pubkey_ecdsa_uncompressed",
+        "script": "41045ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf1001aa641732e6a703be89a7fb8568df05675111fcddd519e0cc6c2dd72cd73f8ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "DsXq4M3jwnjrRtpnaCrVjqcxyGZKgdmv4Yf",
+        "label": "stake_submission_p2pkh",
+        "script": "ba76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "DkM3BXSViucqW4mcMXAH7hXeeW1gQwZeoKEQRcKqqNC2K9LSYSqsD",
+        "label": "multisig_1of1",
+        "script": "5121025ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf151ae",
+        "scriptVersion": 0
+      },
+      {
         "address": null,
         "label": "p2pkh_version1",
         "script": "76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
@@ -1320,6 +1342,24 @@
         "address": null,
         "label": "invalid_p2pk_ecdsa",
         "script": "21020000000000000000000000000000000000000000000000000000000000000000ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "Rk41eTSAQEbZ7rRtzRWb4n4aEwTXJ1ctcuu5QCfF5adSgN6y8JSYD",
+        "label": "pubkey_ecdsa_uncompressed",
+        "script": "41045ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf1001aa641732e6a703be89a7fb8568df05675111fcddd519e0cc6c2dd72cd73f8ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "RsFCxmo75Pf3KuErMXEPnGQaCUjndpsMRxs",
+        "label": "stake_submission_p2pkh",
+        "script": "ba76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "Rk41eTSAQEbZ7rRtzRWb4n4aEwTXJ1ctcuu5QCfF5adSgN6y8JSYD",
+        "label": "multisig_1of1",
+        "script": "5121025ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf151ae",
         "scriptVersion": 0
       },
       {
@@ -1415,6 +1455,24 @@
         "scriptVersion": 0
       },
       {
+        "address": "SkLU5j28qDAXHnK7eKN6vSdr8zegJvVj33xWkfdkP3AP7JXN8Lg98",
+        "label": "pubkey_ecdsa_uncompressed",
+        "script": "41045ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf1001aa641732e6a703be89a7fb8568df05675111fcddd519e0cc6c2dd72cd73f8ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "SsbDRYYKrLpENV64v54gzab3Gjt9QyCvUbv",
+        "label": "stake_submission_p2pkh",
+        "script": "ba76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "SkLU5j28qDAXHnK7eKN6vSdr8zegJvVj33xWkfdkP3AP7JXN8Lg98",
+        "label": "multisig_1of1",
+        "script": "5121025ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf151ae",
+        "scriptVersion": 0
+      },
+      {
         "address": null,
         "label": "p2pkh_version1",
         "script": "76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
@@ -1504,6 +1562,24 @@
         "address": null,
         "label": "invalid_p2pk_ecdsa",
         "script": "21020000000000000000000000000000000000000000000000000000000000000000ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "TkKmFrHPTqRfBmAJm74pzWrw4YyS2AY1zs8hr1hZVWjp7gHHU64WD",
+        "label": "pubkey_ecdsa_uncompressed",
+        "script": "41045ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf1001aa641732e6a703be89a7fb8568df05675111fcddd519e0cc6c2dd72cd73f8ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "TsXtHLBFLanxYFW9PbUetQeEZNXFFHdR2hK",
+        "label": "stake_submission_p2pkh",
+        "script": "ba76a9144b4cf1e999b585d811a77846f8fda6d3f643b0a288ac",
+        "scriptVersion": 0
+      },
+      {
+        "address": "TkKmFrHPTqRfBmAJm74pzWrw4YyS2AY1zs8hr1hZVWjp7gHHU64WD",
+        "label": "multisig_1of1",
+        "script": "5121025ceeba2ab4a635df2c0301a3d773da06ac5a18a7c3e0d09a795d7e57d233edf151ae",
         "scriptVersion": 0
       },
       {
