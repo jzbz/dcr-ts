@@ -150,6 +150,12 @@ indices — a repeated `idx` is rejected with `invalid-argument` rather than
 letting the later entry overwrite the earlier one's signature. It is all or
 nothing: if any entry is refused, no input's signature script changes.
 
+It also derives each distinct private key's public key once per call. Entries
+that share a key — several outputs paid to one address — skip an
+elliptic-curve multiplication each, which measured 1.8x for a batch signed
+entirely with one key; with every key different it makes no measurable
+difference.
+
 On the hashing alone this is 4–18x for 50–1000 inputs; end to end the win is
 smaller (1.15x at 250 inputs, 1.5x at 1000) because ECDSA dominates. Those
 figures are for a transaction with two outputs: more outputs lengthen the

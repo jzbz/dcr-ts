@@ -634,6 +634,102 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
     expect(bytesToHex(batched.serialize()), "uncompressed").toBe(bytesToHex(oneByOne.serialize()));
   });
 
+  test("a batch that repeats a key derives its public key once and signs the same bytes", () => {
+    // signP2PKHInputs remembers the public key of each private key it has
+    // already met in the call, since deriving one is a base-point
+    // multiplication, about as dear as the signature beside it. That lookup is
+    // the one thing the batched path does that the single-input path does not,
+    // so it is what has to be shown not to change a byte.
+    const keyA = hexToBytes(vectors.keys.privHex);
+    const keyB = new Uint8Array(32).fill(4);
+    // The same key in a different buffer, in the same buffer again, and in the
+    // other serialization, interleaved with a second key: the lookup has to go
+    // by the key's bytes and the compressed flag, never by the object.
+    const entries: Array<{ privateKey: Uint8Array; compressed?: boolean }> = [
+      { privateKey: keyA },
+      { privateKey: keyB },
+      { privateKey: Uint8Array.from(keyA) },
+      { privateKey: keyA, compressed: false },
+      { privateKey: keyB, compressed: false },
+      { privateKey: keyA },
+      { privateKey: keyB, compressed: true },
+      { privateKey: keyA, compressed: false },
+    ];
+    for (const hashType of [SigHashType.All, SigHashType.Single | SigHashType.AnyOneCanPay]) {
+      const oneByOne = nInOut(entries.length);
+      const batched = nInOut(entries.length);
+      entries.forEach((e, i) => {
+        signP2PKHInput(oneByOne, i, outScript, e.privateKey, hashType, e.compressed ?? true);
+      });
+      signP2PKHInputs(
+        batched,
+        entries.map((e, i) => ({ idx: i, subScript: outScript, ...e })),
+        hashType,
+      );
+      entries.forEach((e, i) => {
+        const label = `hashType=0x${hashType.toString(16)} input ${i}`;
+        const script = bytesToHex(batched.inputs[i]!.signatureScript);
+        expect(script, label).toBe(bytesToHex(oneByOne.inputs[i]!.signatureScript));
+        // And the key in it is this entry's own, in this entry's serialization,
+        // whichever path built the script.
+        const pubKey = publicKeyFromPrivate(e.privateKey, e.compressed ?? true);
+        expect(script.endsWith(bytesToHex(pubKey)), `${label} ends in its own public key`).toBe(true);
+      });
+    }
+
+    // A repeated key still has its own `compressed` checked, and a refusal
+    // still leaves the transaction untouched.
+    const refused = nInOut(2);
+    const untouched = bytesToHex(refused.serialize());
+    expect(
+      errorCode(() =>
+        signP2PKHInputs(refused, [
+          { idx: 0, subScript: outScript, privateKey: keyA },
+          { idx: 1, subScript: outScript, privateKey: keyA, compressed: 1 as unknown as boolean },
+        ]),
+      ),
+    ).toBe("invalid-argument");
+    expect(bytesToHex(refused.serialize())).toBe(untouched);
+
+    // That it is remembered at all. @noble draws from the CSPRNG on every
+    // base-point multiplication (SECURITY.md, "Randomness"), so counting draws
+    // counts multiplications: eight inputs under one key must cost exactly
+    // seven public-key derivations fewer than eight inputs under eight keys,
+    // which in turn cost what signing one at a time does.
+    const cr = globalThis.crypto;
+    const own = Object.getOwnPropertyDescriptor(cr, "getRandomValues");
+    const real = cr.getRandomValues.bind(cr);
+    let draws = 0;
+    const drawsOf = (fn: () => void): number => {
+      draws = 0;
+      fn();
+      return draws;
+    };
+    const batchOf = (key: (i: number) => Uint8Array) =>
+      Array.from({ length: 8 }, (_, i) => ({ idx: i, subScript: outScript, privateKey: key(i) }));
+    cr.getRandomValues = ((a: Uint8Array) => {
+      draws++;
+      return real(a);
+    }) as typeof cr.getRandomValues;
+    try {
+      const perPublicKey = drawsOf(() => publicKeyFromPrivate(keyA));
+      const shared = drawsOf(() => signP2PKHInputs(nInOut(8), batchOf(() => keyA)));
+      const distinct = drawsOf(() => signP2PKHInputs(nInOut(8), batchOf((i) => new Uint8Array(32).fill(i + 1))));
+      const oneAtATime = drawsOf(() => {
+        const tx = nInOut(8);
+        for (let i = 0; i < 8; i++) signP2PKHInput(tx, i, outScript, keyA);
+      });
+      // Not vacuous: if @noble stopped drawing, the counts below would all be
+      // equal and say nothing.
+      expect(perPublicKey, "draws per public-key derivation").toBeGreaterThan(0);
+      expect(distinct, "eight distinct keys cost what one at a time costs").toBe(oneAtATime);
+      expect(distinct - shared, "seven derivations saved").toBe(7 * perPublicKey);
+    } finally {
+      if (own) Object.defineProperty(cr, "getRandomValues", own);
+      else delete (cr as { getRandomValues?: unknown }).getRandomValues;
+    }
+  });
+
   test("signP2PKHInputs still rejects a hash type dcrd would not accept", () => {
     const priv = hexToBytes(vectors.keys.privHex);
     expect(

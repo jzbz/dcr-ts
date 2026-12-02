@@ -108,7 +108,7 @@ multiplication of the curve's base point — in `publicKeyFromPrivate`, in
 `ExtendedKey.fromSeed`, in parsing a private extended key, and in every child
 derivation, private or public — and on every signature, whose nonce inversion is
 blinded too. Verification draws none. The blinding cancels out, so results are
-unchanged. Three consequences:
+unchanged. Four consequences:
 
 - If no CSPRNG exists when the module loads, `@noble` silently uses its
   unblinded constant-time path instead, for the life of the process.
@@ -119,6 +119,10 @@ unchanged. Three consequences:
   `generateMnemonic` reproducible in a test, gets a different phrase if a key
   was derived or anything signed before it, because those calls used up part
   of the sequence.
+- `signP2PKHInputs` derives the public key of each distinct private key once
+  per call, so a batch that repeats a key draws less than signing the same
+  inputs one at a time with `signP2PKHInput`. The signature scripts are the
+  same bytes either way; only the number of draws differs.
 
 0.3.0, on `@noble/curves` 1.x, drew no randomness outside `generateMnemonic`.
 
