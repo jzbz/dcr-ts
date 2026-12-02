@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ExtendedKey } from "../src/hd.js";
+import { ExtendedKey, hardened } from "../src/hd.js";
 import { networks } from "../src/networks.js";
 import { Reader } from "../src/bytes.js";
 import { payToPubKeyHashScript } from "../src/script.js";
@@ -68,6 +68,36 @@ describe("parsed values never alias a caller's Buffer", () => {
     expect(priv).toBe(bytesToHex(key.privateKeyBytes()));
   });
 
+  test("ExtendedKey.fromSerialized copies every field, for a child key and a public one", () => {
+    // The test above cannot see two of the copies. It parses a master key and
+    // zero-fills the source, and a master's parent fingerprint is four zero
+    // bytes already, so a view of it reads the same after the wipe; and it
+    // parses a private key only, while it is the public branch that keeps the
+    // key data it was handed as the key itself. A derived key has a parent
+    // fingerprint that is not zero, and 0xff is not what any field held.
+    const child = ExtendedKey.fromSeed(new Uint8Array(32).fill(5), networks.mainnet)
+      .derive(hardened(1))
+      .derive(2);
+    for (const key of [child, child.neuter()]) {
+      const what = key.isPrivate ? "private" : "public";
+      const src = Buffer.from(key.serialize());
+      const parsed = ExtendedKey.fromSerialized(src);
+      const str = parsed.toString();
+      const pub = bytesToHex(parsed.publicKey());
+      const parentFp = bytesToHex(parsed.parentFingerprint);
+      const chain = bytesToHex(parsed.chainCode);
+      const grandchild = parsed.derive(0).toString();
+      expect(parentFp, `${what} parent fingerprint is not all zero`).not.toBe("00000000");
+      src.fill(0xff);
+      expect(parsed.toString(), `${what} extended key string`).toBe(str);
+      expect(bytesToHex(parsed.publicKey()), `${what} public key`).toBe(pub);
+      expect(bytesToHex(parsed.parentFingerprint), `${what} parent fingerprint`).toBe(parentFp);
+      expect(bytesToHex(parsed.chainCode), `${what} chain code`).toBe(chain);
+      expect(parsed.derive(0).toString(), `${what} derived child`).toBe(grandchild);
+      expect(str).toBe(key.toString());
+    }
+  });
+
   test("addInput and addOutput copy the caller's buffers", () => {
     // Mutating a script buffer after adding it would rewrite the transaction's
     // bytes and txid, silently invalidating any signature already made over it.
@@ -116,6 +146,11 @@ describe("parsed values never alias a caller's Buffer", () => {
     const ser = bytesToHex(parent.serialize());
     const addr = parent.address();
 
+    // childA is read back as well: its parentFingerprint is its own array, not
+    // the parent's memo, so nothing below would notice a write through it.
+    const aFp = bytesToHex(childA.parentFingerprint);
+    const aStr = childA.toString();
+
     // Scribble on every array the key hands out.
     childA.parentFingerprint[0] = 0xff;
     parent.fingerprint()[1] = 0xff;
@@ -128,6 +163,8 @@ describe("parsed values never alias a caller's Buffer", () => {
     expect(bytesToHex(parent.fingerprint()), "fingerprint").toBe(fp);
     expect(bytesToHex(parent.identifier()), "identifier").toBe(id);
     expect(bytesToHex(childB.parentFingerprint), "sibling parentFingerprint").toBe(bFp);
+    expect(bytesToHex(childA.parentFingerprint), "scribbled child's parentFingerprint").toBe(aFp);
+    expect(childA.toString(), "scribbled child's extended key string").toBe(aStr);
     expect(bytesToHex(parent.derive(2).parentFingerprint), "later child").toBe(fp);
     // Each scribbled accessor read again. The four checks above all go through
     // the identifier memo, which deriving childA and childB had already filled,
