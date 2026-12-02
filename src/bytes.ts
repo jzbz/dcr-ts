@@ -229,17 +229,19 @@ export class Writer {
   varInt(v: number | bigint): this {
     // The number path deliberately repeats the ladder below rather than
     // converting into it. `BigInt(v)` is a heap allocation on every call — V8
-    // has no immediate representation for BigInt — and the call count is
-    // superlinear where it matters: a prefix costs two plus one per output, but
-    // the witness half writes one per input on *every* call, so signing N inputs
-    // walks it N(N+1) times.
+    // has no immediate representation for BigInt — and every length prefix on
+    // the serialize path comes through here: a prefix costs two plus one per
+    // output script, and a witness serialization one plus one per input.
     //
-    // Measured against the previous implementation, writing N counters: 34 ns
-    // -> 10 ns per call at N=250, 43 ns -> 23 ns at N=1000 (2-3.5x). End to end
-    // the gain is far smaller and this does not change the exponent — ECDSA
-    // still dominates signing, as README.md's end-to-end batching figures show
-    // — but it was the last unmeasured allocation left on the serialize path
-    // after fae12d0.
+    // When this was measured, the witness half of the signature hash also
+    // wrote one per input on *every* call, so signing N inputs walked it
+    // N(N+1) times: 34 ns -> 10 ns per call at N=250, 43 ns -> 23 ns at
+    // N=1000 (2-3.5x) against the previous implementation. That caller has
+    // since moved to its own fixed-buffer encoder, `writeVarInt` in
+    // sighash.ts, which has to encode exactly as this does. End to end the
+    // gain was always far smaller — ECDSA dominates signing, as README.md's
+    // end-to-end batching figures show — but it was the last unmeasured
+    // allocation left on the serialize path after fae12d0.
     if (typeof v === "number") {
       // Checked before any conversion, not after: `BigInt(1.5)`, `BigInt(NaN)`
       // and `BigInt(Infinity)` throw a bare `RangeError` from the engine, which
