@@ -716,6 +716,54 @@ func main() {
 		"note":          "blake256(tx3PrefixSer) is the cache a port may reuse; cachedAll are dcrd's SigHashAll hashes for tx3, which dcrd computes without reading the cache it is passed",
 	}
 
+	// ---- Signature hashes past the one-byte varint ----
+	// Every signature hash above covers at most three inputs and the 25-byte
+	// P2PKH script, so the two varints in the witness half -- the input count
+	// and the subScript length -- are one byte each. Both have two more
+	// encodings, three bytes from 253 and five from 65536, and a port that
+	// assembles the witness half by hand has a branch for each that nothing
+	// above reaches.
+	//
+	// These transactions follow a rule instead of being emitted whole, so the
+	// fixture carries the rule's parameter and dcrd's answers: n inputs and n
+	// outputs, input i spending output i of the hash whose 32 bytes are all
+	// byte(i), and a subScript of n OP_1 bytes, which tokenizes. The txid is
+	// there so a port can prove it rebuilt the transaction dcrd hashed.
+	wideVarints := []map[string]interface{}{}
+	for _, n := range []int{260, 65536} {
+		wide := wire.NewMsgTx()
+		for i := 0; i < n; i++ {
+			var ph chainhash.Hash
+			for j := range ph {
+				ph[j] = byte(i)
+			}
+			wide.AddTxIn(&wire.TxIn{
+				PreviousOutPoint: wire.OutPoint{Hash: ph, Index: uint32(i), Tree: wire.TxTreeRegular},
+				Sequence:         wire.MaxTxInSequenceNum, ValueIn: int64(1000 + i),
+				BlockHeight: uint32(i), BlockIndex: uint32(i),
+			})
+			wide.AddTxOut(&wire.TxOut{Value: int64(500 + i), Version: 0, PkScript: outScript})
+		}
+		wide.LockTime = 11
+		wide.Expiry = 22
+		wideScript := make([]byte, n)
+		for i := range wideScript {
+			wideScript[i] = txscript.OP_1
+		}
+		wideHashes := map[string]string{}
+		for _, idx := range []int{0, n / 2, n - 1} {
+			sh, err := txscript.CalcSignatureHash(wideScript, txscript.SigHashAll, wide, idx, nil)
+			ck(err)
+			wideHashes[fmt.Sprintf("in%d", idx)] = hx(sh)
+		}
+		wideVarints = append(wideVarints, map[string]interface{}{
+			"inputs":    n,
+			"txid":      wide.TxHash().String(),
+			"sighashes": wideHashes,
+		})
+	}
+	out["sighashWideVarints"] = wideVarints
+
 	// Whether a script tokenizes is a consensus gate: dcrd's exported
 	// CalcSignatureHash runs checkScriptParses before hashing, so a script that
 	// does not parse can never be signed against. These verdicts used to be a

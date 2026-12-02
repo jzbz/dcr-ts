@@ -143,6 +143,12 @@ export interface DcrdVectors {
     cachedAll: Record<string, string>;
     note: string;
   };
+  /**
+   * dcrd's SigHashAll hashes for transactions built from a rule and wide enough
+   * that the witness half's two varints leave the one-byte form: `inputs`
+   * inputs and outputs, signed against a subScript of `inputs` OP_1 bytes.
+   */
+  sighashWideVarints: { inputs: number; txid: string; sighashes: Record<string, string> }[];
   /** Generated parse verdicts: dcrd's checkScriptParses gate, per script. */
   scriptParse: { script: string; parses: boolean }[];
 }

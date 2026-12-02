@@ -23,7 +23,7 @@ import {
 } from "../src/sign.js";
 import { payToPubKeyHashScript } from "../src/script.js";
 import { publicKeyFromPrivate } from "../src/keys.js";
-import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
+import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
 // Rebuild the exact transaction the dcrd generator serialized, so every byte
 // (serialization, txid, sighash, signature script) can be compared directly.
@@ -546,6 +546,40 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
         bytesToHex(calcSignatureHash(bigScript, SigHashType.All, tx, idx, cached)),
         `idx=${idx}`,
       ).toBe(bytesToHex(expected));
+    }
+  });
+
+  test("the witness half matches dcrd past the one-byte varint, cached and uncached", () => {
+    // The test above compares the hand-assembled witness with a second assembly
+    // through Writer, which is this library's other varint encoder: a mistake
+    // the two shared would pass it. These are dcrd's own hashes for the same
+    // shape, n inputs signed against a subScript of n OP_1 bytes, for an n that
+    // needs the three-byte varint and one that needs the five-byte one, which
+    // nothing reached at all.
+    const cases = nonEmpty(vectors.sighashWideVarints, "sighashWideVarints");
+    expect(cases.map((c) => c.inputs)).toEqual([260, 65536]);
+    for (const c of cases) {
+      const tx = nInOut(c.inputs);
+      // Rebuilt from the rule rather than parsed, so first prove it is the
+      // transaction dcrd hashed.
+      expect(tx.txid(), `txid, ${c.inputs} inputs`).toBe(c.txid);
+      const subScript = new Uint8Array(c.inputs).fill(0x51);
+      const cached = sigHashPrefixAll(tx);
+      const wanted = Object.entries(c.sighashes);
+      expect(wanted.map(([key]) => key).sort()).toEqual(
+        [0, c.inputs / 2, c.inputs - 1].map((idx) => `in${idx}`).sort(),
+      );
+      for (const [key, want] of wanted) {
+        const idx = Number(key.slice(2));
+        expect(
+          bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, idx, cached)),
+          `cached, ${c.inputs} inputs, ${key}`,
+        ).toBe(want);
+        expect(
+          bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, idx)),
+          `uncached, ${c.inputs} inputs, ${key}`,
+        ).toBe(want);
+      }
     }
   });
 
