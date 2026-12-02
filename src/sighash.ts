@@ -174,6 +174,12 @@ export function calcSignatureHash(
     for (let i = 0; i < inputs.length; i++) {
       const input = inputs[i]!;
       const op = input.previousOutPoint;
+      if (!isBytes(op.hash)) {
+        throw err("invalid-argument", "sighash", `outpoint hash must be a Uint8Array, got ${typeName(op.hash)}`);
+      }
+      if (op.hash.length !== 32) {
+        throw err("bad-length", "sighash", `outpoint hash must be 32 bytes, got ${op.hash.length}`);
+      }
       pw.bytes(op.hash).u32(op.index).u8(op.tree);
       let sequence = input.sequence;
       if ((masked === SigHashType.None || masked === SigHashType.Single) && i !== signInIdx) {

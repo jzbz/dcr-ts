@@ -337,6 +337,31 @@ describe("signature hash edge cases", () => {
     tx.inputs[0]!.signatureScript = hexToBytes("deadbeef".repeat(20));
     expect(bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, 1))).toBe(before);
   });
+
+  test("calcSignatureHash and serialize reject a mutated non-32-byte or non-byte outpoint hash", () => {
+    // Transaction.inputs is public and mutable, so calcSignatureHash must
+    // enforce the same 32-byte Uint8Array rule as serialize() instead of hashing
+    // arbitrary lengths into the sighash preimage.
+    for (const n of [0, 20, 31, 33]) {
+      const { tx, subScript } = buildFixtureTx();
+      tx.inputs[0]!.previousOutPoint.hash = new Uint8Array(n);
+      expect(errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0)), `sighash ${n}`).toBe(
+        "bad-length",
+      );
+      expect(errorCode(() => tx.serialize()), `serialize ${n}`).toBe("bad-length");
+    }
+    for (const bad of [null, "a".repeat(32), new Array(32).fill(1)] as const) {
+      const { tx, subScript } = buildFixtureTx();
+      tx.inputs[0]!.previousOutPoint.hash = bad as unknown as Uint8Array;
+      expect(
+        errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0)),
+        `sighash ${String(bad).slice(0, 8)}`,
+      ).toBe("invalid-argument");
+      expect(errorCode(() => tx.serialize()), `serialize ${String(bad).slice(0, 8)}`).toBe(
+        "invalid-argument",
+      );
+    }
+  });
 });
 
 describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {

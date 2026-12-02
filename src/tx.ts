@@ -264,6 +264,9 @@ export class Transaction {
     w.varInt(this.inputs.length);
     for (const input of this.inputs) {
       const op = input.previousOutPoint;
+      if (!isBytes(op.hash)) {
+        throw err("invalid-argument", "tx", `outpoint hash must be a Uint8Array, got ${typeName(op.hash)}`);
+      }
       if (op.hash.length !== 32) throw err("bad-length", "tx", `outpoint hash must be 32 bytes, got ${op.hash.length}`);
       w.bytes(op.hash).u32(op.index).u8(op.tree).u32(input.sequence);
     }
