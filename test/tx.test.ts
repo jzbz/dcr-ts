@@ -14,15 +14,17 @@ import { blake256 } from "../src/hash.js";
 import { calcSignatureHash, sigHashPrefixAll, SigHashType } from "../src/sighash.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import {
+  compactSignatureToDer,
   rawTxInSignature,
   signatureScript,
+  signatureScriptFromCompact,
   signHash,
   signP2PKHInput,
   signP2PKHInputs,
   verifyHash,
 } from "../src/sign.js";
 import { payToPubKeyHashScript } from "../src/script.js";
-import { publicKeyFromPrivate } from "../src/keys.js";
+import { CURVE_ORDER, publicKeyFromPrivate } from "../src/keys.js";
 import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
 // Rebuild the exact transaction the dcrd generator serialized, so every byte
@@ -872,6 +874,115 @@ describe("signing", () => {
     expect(verifyHash(other, der, pub), "wrong message").toBe(false);
     const otherPub = publicKeyFromPrivate(new Uint8Array(32).fill(9));
     expect(verifyHash(h, der, otherPub), "wrong key").toBe(false);
+  });
+
+  test("compactSignatureToDer and signatureScriptFromCompact match dcrd for low-S and high-S inputs", () => {
+    const g = vectors.compactSig;
+    const sigHash = hexToBytes(g.sigHash);
+    const pub = hexToBytes(g.pubkey);
+    const lowCompact = hexToBytes(g.compactLowS);
+    const highCompact = hexToBytes(g.compactHighS);
+
+    // Preconditions: the two compact signatures really differ (high-S vs low-S).
+    expect(g.compactLowS).not.toBe(g.compactHighS);
+    expect(secp256k1.Signature.fromBytes(lowCompact, "compact").hasHighS()).toBe(false);
+    expect(secp256k1.Signature.fromBytes(highCompact, "compact").hasHighS()).toBe(true);
+
+    // Both normalise to the exact dcrd DER signature and verify under verifyHash.
+    const derFromLow = compactSignatureToDer(lowCompact);
+    const derFromHigh = compactSignatureToDer(highCompact);
+    expect(bytesToHex(derFromLow)).toBe(g.derSig);
+    expect(bytesToHex(derFromHigh)).toBe(g.derSig);
+    expect(verifyHash(sigHash, derFromLow, pub)).toBe(true);
+    expect(verifyHash(sigHash, derFromHigh, pub)).toBe(true);
+
+    // Both assemble the exact dcrd P2PKH signature script (default SigHashAll).
+    expect(bytesToHex(signatureScriptFromCompact(lowCompact, pub))).toBe(g.sigScript);
+    expect(bytesToHex(signatureScriptFromCompact(highCompact, pub))).toBe(g.sigScript);
+    expect(bytesToHex(signatureScriptFromCompact(highCompact, pub, SigHashType.All))).toBe(
+      g.sigScript,
+    );
+
+    // Works with uncompressed public keys and every signable hash type too.
+    const { tx, subScript } = buildFixtureTx();
+    const uncompPub = publicKeyFromPrivate(priv, false);
+    for (const ht of [
+      SigHashType.All,
+      SigHashType.None,
+      SigHashType.Single,
+      SigHashType.All | SigHashType.AnyOneCanPay,
+      SigHashType.None | SigHashType.AnyOneCanPay,
+      SigHashType.Single | SigHashType.AnyOneCanPay,
+    ]) {
+      const h = calcSignatureHash(subScript, ht, tx, 0);
+      const compact = secp256k1.Signature.fromBytes(signHash(h, priv), "der").toBytes("compact");
+      expect(
+        bytesToHex(signatureScriptFromCompact(compact, uncompPub, ht)),
+        `uncompressed ht=0x${ht.toString(16)}`,
+      ).toBe(bytesToHex(signatureScript(tx, 0, subScript, ht, priv, false)));
+    }
+  });
+
+  test("compactSignatureToDer and signatureScriptFromCompact reject invalid inputs with typed errors", () => {
+    const pub = hexToBytes(vectors.compactSig.pubkey);
+    const validCompact = hexToBytes(vectors.compactSig.compactLowS);
+
+    const be32 = (x: bigint): Uint8Array => {
+      const out = new Uint8Array(32);
+      let v = x;
+      for (let i = 31; i >= 0; i--) {
+        out[i] = Number(v & 0xffn);
+        v >>= 8n;
+      }
+      return out;
+    };
+    const compactOf = (r: bigint, s: bigint): Uint8Array => {
+      const out = new Uint8Array(64);
+      out.set(be32(r), 0);
+      out.set(be32(s), 32);
+      return out;
+    };
+
+    // Non-bytes and wrong lengths.
+    expect(errorCode(() => compactSignatureToDer("00".repeat(64) as unknown as Uint8Array))).toBe(
+      "invalid-argument",
+    );
+    expect(errorCode(() => compactSignatureToDer(null as unknown as Uint8Array))).toBe(
+      "invalid-argument",
+    );
+    for (const n of [0, 63, 65, 71]) {
+      expect(errorCode(() => compactSignatureToDer(new Uint8Array(n))), `len=${n}`).toBe(
+        "bad-length",
+      );
+    }
+
+    // Out-of-range r and s (0 or >= CURVE_ORDER).
+    for (const [label, r, s] of [
+      ["r=0", 0n, 1n],
+      ["s=0", 1n, 0n],
+      ["r=n", CURVE_ORDER, 1n],
+      ["s=n", 1n, CURVE_ORDER],
+      ["r=n+1", CURVE_ORDER + 1n, 1n],
+      ["s=n+1", 1n, CURVE_ORDER + 1n],
+    ] as const) {
+      expect(errorCode(() => compactSignatureToDer(compactOf(r, s))), label).toBe(
+        "invalid-signature",
+      );
+      expect(errorCode(() => signatureScriptFromCompact(compactOf(r, s), pub)), label).toBe(
+        "invalid-signature",
+      );
+    }
+
+    // Invalid public key and invalid hash type.
+    expect(errorCode(() => signatureScriptFromCompact(validCompact, new Uint8Array(33)))).toBe(
+      "invalid-public-key",
+    );
+    expect(
+      errorCode(() => signatureScriptFromCompact(validCompact, "02".repeat(33) as unknown as Uint8Array)),
+    ).toBe("invalid-argument");
+    expect(errorCode(() => signatureScriptFromCompact(validCompact, pub, 0x04))).toBe(
+      "invalid-hash-type",
+    );
   });
 });
 

@@ -151,6 +151,26 @@ export interface DcrdVectors {
   sighashWideVarints: { inputs: number; txid: string; sighashes: Record<string, string> }[];
   /** Generated parse verdicts: dcrd's checkScriptParses gate, per script. */
   scriptParse: { script: string; parses: boolean }[];
+  /** Standard v0 OP_RETURN null-data vectors from dcrd's stdscript. */
+  nullData: {
+    maxDataCarrierSize: number;
+    build: Array<{ data: string; script: string }>;
+    classify: Array<{ script: string; isNullData: boolean }>;
+  };
+  /** 64-byte compact ECDSA signatures (low-S and negated high-S) over vectors.tx. */
+  compactSig: {
+    sigHash: string;
+    compactLowS: string;
+    compactHighS: string;
+    derSig: string;
+    sigScript: string;
+    pubkey: string;
+  };
+  /** Standard v0 pkScript -> address verdicts from dcrd's stdscript.ExtractAddrsV0. */
+  pkScriptAddrs: Record<
+    string,
+    Array<{ label: string; script: string; address: string | null }>
+  >;
 }
 
 /**

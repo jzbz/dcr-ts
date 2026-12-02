@@ -20,6 +20,7 @@ import (
 	"github.com/decred/dcrd/txscript/v4"
 	"github.com/decred/dcrd/txscript/v4/sign"
 	"github.com/decred/dcrd/txscript/v4/stdaddr"
+	"github.com/decred/dcrd/txscript/v4/stdscript"
 	"github.com/decred/dcrd/wire"
 )
 
@@ -800,6 +801,156 @@ func main() {
 		})
 	}
 	out["scriptParse"] = parseOracle
+
+	// ---- OP_RETURN (null-data) scripts ----
+	// Pin both ProvablyPruneableScriptV0 (building) and IsNullDataScriptV0
+	// (canonical single-push classification) directly against dcrd.
+	seqBytes := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(i & 0xff)
+		}
+		return b
+	}
+	nullDataPayloads := [][]byte{
+		{},
+		{0x00},
+		{0x01},
+		{0x10},
+		{0x11},
+		{0x81},
+		mustHex("deadbeef"),
+		seqBytes(75),
+		seqBytes(76),
+		seqBytes(255),
+		seqBytes(256),
+	}
+	nullDataBuild := make([]map[string]string, 0, len(nullDataPayloads))
+	for _, payload := range nullDataPayloads {
+		sc, err := stdscript.ProvablyPruneableScriptV0(payload)
+		ck(err)
+		nullDataBuild = append(nullDataBuild, map[string]string{
+			"data":   hx(payload),
+			"script": hx(sc),
+		})
+	}
+	// Sanity-check that dcrd itself rejects 257 bytes.
+	if _, err := stdscript.ProvablyPruneableScriptV0(seqBytes(257)); err == nil {
+		panic("expected ProvablyPruneableScriptV0 to reject 257 bytes")
+	}
+
+	nullDataClassifyCases := []string{
+		"6a",
+		"6a00",
+		"6a4f",
+		"6a51",
+		"6a60",
+		"6a0100",
+		"6a0101",
+		"6a0110",
+		"6a0111",
+		"6a0181",
+		"6a04deadbeef",
+		"6a4b" + strings.Repeat("aa", 75),
+		"6a4c01aa",
+		"6a4c4b" + strings.Repeat("aa", 75),
+		"6a4c4c" + strings.Repeat("aa", 76),
+		"6a4cff" + strings.Repeat("aa", 255),
+		"6a4d0c00" + strings.Repeat("aa", 12),
+		"6a4dff00" + strings.Repeat("aa", 255),
+		"6a4d0001" + strings.Repeat("aa", 256),
+		"6a4d0101" + strings.Repeat("aa", 257),
+		"6a4e0c000000" + strings.Repeat("aa", 12),
+		"6a61",
+		"6a5151",
+		"6a04dead",
+		"6a4c",
+		"6a4d00",
+		"",
+		hx(outScript),
+	}
+	nullDataClassify := make([]map[string]interface{}, 0, len(nullDataClassifyCases))
+	for _, hexScript := range nullDataClassifyCases {
+		sc := mustHex(hexScript)
+		nullDataClassify = append(nullDataClassify, map[string]interface{}{
+			"script":     hexScript,
+			"isNullData": stdscript.IsNullDataScriptV0(sc),
+		})
+	}
+	out["nullData"] = map[string]interface{}{
+		"maxDataCarrierSize": stdscript.MaxDataCarrierSizeV0,
+		"build":              nullDataBuild,
+		"classify":           nullDataClassify,
+	}
+
+	// ---- Compact 64-byte signature -> low-S DER + P2PKH signature script ----
+	// Extract r ‖ s from dcrd's own signature over tx, negate s to get the
+	// malleable high-S counterpart, and verify the assembled P2PKH script with
+	// dcrd's script engine.
+	rScalar := sig.R()
+	sScalar := sig.S()
+	rBytes := rScalar.Bytes()
+	sBytes := sScalar.Bytes()
+	var negS secp256k1.ModNScalar
+	negS.NegateVal(&sScalar)
+	negSBytes := negS.Bytes()
+	compactLowS := append(append([]byte(nil), rBytes[:]...), sBytes[:]...)
+	compactHighS := append(append([]byte(nil), rBytes[:]...), negSBytes[:]...)
+	// Also verify the P2PKH signature script executes cleanly in dcrd's engine.
+	// Strict DER, low-S and minimal push are unconditional in Decred's engine.
+	signedTx := tx.Copy()
+	signedTx.TxIn[0].SignatureScript = sigScript
+	vm, err := txscript.NewEngine(subScript, signedTx, 0, 0, 0, nil)
+	ck(err)
+	ck(vm.Execute())
+	out["compactSig"] = map[string]interface{}{
+		"sigHash":      hx(sigHash),
+		"compactLowS":  hx(compactLowS),
+		"compactHighS": hx(compactHighS),
+		"derSig":       hx(der),
+		"sigScript":    hx(sigScript),
+		"pubkey":       hx(pkComp),
+	}
+
+	// ---- pkScript -> address extraction (stdscript.ExtractAddrsV0) ----
+	// Pin addressFromPkScript against dcrd's ExtractAddrsV0 for all seven
+	// single-address payment templates plus non-payment/invalid scripts.
+	pkScriptAddrs := map[string][]map[string]interface{}{}
+	for name, p := range nets {
+		a := addrs[name]
+		cases := []struct {
+			label  string
+			script []byte
+		}{
+			{"p2pkh", mustHex(a["p2pkh_script"].(string))},
+			{"p2pkh_ed25519", mustHex(a["p2pkh_ed25519_script"].(string))},
+			{"p2pkh_schnorr", mustHex(a["p2pkh_schnorr_script"].(string))},
+			{"p2sh", mustHex(a["p2sh_script"].(string))},
+			{"pubkey_ecdsa", mustHex(a["pubkeyAddr_script"].(string))},
+			{"pubkey_ecdsa_oddY", mustHex(a["pubkeyAddrOddY_script"].(string))},
+			{"pubkey_ed25519", mustHex(a["pubkeyAddrEd25519_script"].(string))},
+			{"pubkey_schnorr", mustHex(a["pubkeyAddrSchnorr_script"].(string))},
+			{"nulldata", mustHex("6a04deadbeef")},
+			{"empty", []byte{}},
+			// Invalid secp256k1 point (all zeros after 0x02 prefix) in a P2PK shape.
+			{"invalid_p2pk_ecdsa", append(append([]byte{0x21, 0x02}, make([]byte, 32)...), 0xac)},
+		}
+		entries := make([]map[string]interface{}, 0, len(cases))
+		for _, c := range cases {
+			_, extracted := stdscript.ExtractAddrsV0(c.script, p)
+			var addr interface{}
+			if len(extracted) == 1 {
+				addr = extracted[0].String()
+			}
+			entries = append(entries, map[string]interface{}{
+				"label":   c.label,
+				"script":  hx(c.script),
+				"address": addr,
+			})
+		}
+		pkScriptAddrs[name] = entries
+	}
+	out["pkScriptAddrs"] = pkScriptAddrs
 
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")

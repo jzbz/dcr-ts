@@ -36,18 +36,21 @@ only the Decred-specific glue:
   vectors.
 - **base58check** with the double-BLAKE-256 checksum, and the single-BLAKE-256
   checksum quirk used by WIF.
-- **Addresses** — P2PKH (secp256k1 ECDSA, Ed25519, Schnorr), P2SH, and the
-  full-pubkey address, for mainnet, testnet3, simnet and regnet, with
-  decode/classify and the correct `OP_CHECKSIGALT` payment scripts for the
-  alternative signature suites.
+- **Addresses & scripts** — P2PKH (secp256k1 ECDSA, Ed25519, Schnorr), P2SH, and
+  the full-pubkey address, for mainnet, testnet3, simnet and regnet, with
+  decode/classify, `pkScript` → address decoding, the `OP_CHECKSIGALT` payment
+  scripts for the alternative signature suites, and standard `OP_RETURN`
+  null-data scripts (up to 256 bytes).
 - **HD keys** — BIP32 with Decred's `dprv`/`dpub` (and `tprv`/`sprv`/`rprv`…)
   version bytes and base58check checksum; private (signer) and public
   (watch-only) derivation. Hardened derivation follows **Decred's variation on
   BIP32, not BIP32 itself** — see below.
 - **Transactions** — the dcrd `MsgTx` wire format (prefix ‖ witness), byte-exact
   serialize/parse, and all three txid variants.
-- **Signing** — the Decred signature hash (not Bitcoin's BIP143) and
-  RFC 6979 / low-S ECDSA signature scripts for P2PKH inputs.
+- **Signing** — the Decred signature hash (not Bitcoin's BIP143), RFC 6979 /
+  low-S ECDSA signature scripts for P2PKH inputs, and low-S DER + P2PKH script
+  assembly from external 64-byte compact signatures (TSS / HSM / hardware
+  wallets).
 
 Out of scope: networking/RPC, staking/tickets, mixing, and transaction-building
 policy (coin selection, fees).
@@ -58,7 +61,7 @@ policy (coin selection, fees).
 npm install dcr-ts
 ```
 
-Ships ESM and CommonJS with type declarations. Node ≥ 24.
+Ships ESM and CommonJS with type declarations. Node ≥ 20.19.
 
 ## Usage
 
@@ -163,6 +166,38 @@ prefix that every per-input call re-hashes, and widen the gap.
 `calcSignatureHash` also takes an optional `cachedPrefix` from
 `sigHashPrefixAll(tx)` if you are building signature scripts yourself.
 
+### External signers and `OP_RETURN` outputs
+
+For external signers (threshold/MPC ceremonies, HSMs, hardware wallets) that
+sign a Decred signature hash and return a 64-byte compact `r ‖ s` signature:
+
+```ts
+import {
+  calcSignatureHash,
+  compactSignatureToDer,
+  signatureScriptFromCompact,
+  verifyHash,
+  SigHashType,
+  nullDataScript,
+  extractNullData,
+  addressFromPkScript,
+  mainnet,
+} from "dcr-ts";
+
+const sigHash = calcSignatureHash(prevScript, SigHashType.All, tx, 0);
+const compactSig = await externalSigner.sign(sigHash); // 64-byte r ‖ s (low- or high-S)
+const der = compactSignatureToDer(compactSig);         // canonical low-S BIP-66 DER
+if (!verifyHash(sigHash, der, compressedPubKey)) throw new Error("bad signature");
+tx.inputs[0]!.signatureScript = signatureScriptFromCompact(compactSig, compressedPubKey);
+
+// OP_RETURN null-data output (up to 256 bytes, canonical push)
+const opReturn = nullDataScript(payload);
+const decoded = extractNullData(opReturn);
+
+// Decode a standard output pkScript back to its address
+const addr = addressFromPkScript(prevScript, mainnet);
+```
+
 ## Hardened derivation is not plain BIP32
 
 Decred deviates from BIP32 in the hardened child function, and the difference is
@@ -216,7 +251,7 @@ make them disagree (`hd.leadingZero` in the fixture).
 Byte-exactness is the goal everywhere it is achievable, and every serialization
 this library produces is pinned against dcrd-generated vectors. But byte formats
 are not the whole contract: two implementations can agree on every byte they
-*emit* and still disagree on what they *accept*. Four accept/reject divergences
+*emit* and still disagree on what they *accept*. Five accept/reject divergences
 are deliberate. Each one fails closed — this library rejects something dcrd
 takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
 
@@ -241,6 +276,12 @@ takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
   short slice, so a zero key signs under an all-zero-X public key and a 31-byte
   key is silently padded and signed. `signHash` and friends throw
   `invalid-private-key` or `bad-length` instead.
+- **`OP_RETURN OP_RESERVED` (`0x6a 0x50`) is refused by `isNullDataScript` and
+  `extractNullData`.** dcrd's `isCanonicalPushV0` checks `opcode <= OP_16`
+  without excluding `OP_RESERVED` (`0x50`), so `stdscript.IsNullDataScriptV0`
+  returns `true` for `0x6a 0x50` even though `OP_RESERVED` pushes no data and
+  `ProvablyPruneableScriptV0` never emits it. Rejecting it keeps
+  `isNullDataScript(s)` equivalent to `extractNullData(s) !== null`.
 - **`Transaction.fromBytes` applies no input/output count caps.** This one is the
   exception to the pattern above: it is *more* permissive than dcrd, which
   rejects counts over `maxTxInPerMessage` (780336) or `maxTxOutPerMessage`

@@ -80,6 +80,8 @@ export type DcrErrorCode =
   | "invalid-hash-type"
   /** A push above MaxScriptElementSize, which dcrd can never execute. */
   | "element-too-large"
+  /** A signature whose r or s is zero, or at or above the group order. */
+  | "invalid-signature"
 
   // --- Values ---
   /** A numeric argument outside its permitted range. */

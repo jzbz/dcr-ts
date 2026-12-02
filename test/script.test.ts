@@ -2,9 +2,13 @@ import { describe, expect, test } from "vitest";
 import {
   classifyScript,
   extractHash160,
+  extractNullData,
+  isNullDataScript,
   isPayToPubKeyHash,
   isPayToScriptHash,
+  MAX_DATA_CARRIER_SIZE,
   MAX_SCRIPT_ELEMENT_SIZE,
+  nullDataScript,
   OP,
   payToPubKeyAltScript,
   payToPubKeyHashAltScript,
@@ -13,7 +17,7 @@ import {
   payToScriptHashScript,
   pushData,
 } from "../src/script.js";
-import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
+import { bytesToHex, hexToBytes, nonEmpty, vectors, errorCode } from "./helpers.js";
 
 const pkh = hexToBytes(vectors.keys.pubkeyHash160);
 const pub = hexToBytes(vectors.keys.pubkeyCompressed);
@@ -180,5 +184,82 @@ describe("script classifiers", () => {
     const bogus = payToPubKeyHashAltScript(pkh, 1);
     bogus[24] = OP.OP_16;
     expect(classifyScript(bogus)).toBeNull();
+  });
+});
+
+describe("OP_RETURN null-data scripts", () => {
+  test("MAX_DATA_CARRIER_SIZE and OP.RETURN match dcrd", () => {
+    expect(OP.RETURN).toBe(0x6a);
+    expect(MAX_DATA_CARRIER_SIZE).toBe(vectors.nullData.maxDataCarrierSize);
+    expect(MAX_DATA_CARRIER_SIZE).toBe(256);
+  });
+
+  test("nullDataScript matches dcrd ProvablyPruneableScriptV0 byte-for-byte", () => {
+    for (const v of nonEmpty(vectors.nullData.build, "nullData.build")) {
+      const payload = hexToBytes(v.data);
+      const built = nullDataScript(payload);
+      expect(bytesToHex(built), `payload len=${payload.length} hex=${v.data.slice(0, 16)}`).toBe(
+        v.script,
+      );
+      expect(isNullDataScript(built), `isNullData len=${payload.length}`).toBe(true);
+      const extracted = extractNullData(built);
+      expect(extracted).not.toBeNull();
+      // Both [] and [0x00] canonicalise to OP_RETURN OP_0, which decodes as empty.
+      const expectedExtracted = v.data === "00" ? "" : v.data;
+      expect(bytesToHex(extracted!), `round-trip ${v.data.slice(0, 16)}`).toBe(expectedExtracted);
+    }
+  });
+
+  test("isNullDataScript and extractNullData match dcrd IsNullDataScriptV0", () => {
+    for (const v of nonEmpty(vectors.nullData.classify, "nullData.classify")) {
+      const script = hexToBytes(v.script);
+      expect(isNullDataScript(script), `script=${v.script.slice(0, 24)}`).toBe(v.isNullData);
+      const data = extractNullData(script);
+      if (v.isNullData) {
+        expect(data, `extract ${v.script.slice(0, 24)}`).not.toBeNull();
+      } else {
+        expect(data, `reject ${v.script.slice(0, 24)}`).toBeNull();
+      }
+    }
+  });
+
+  test("extractNullData decodes bare OP_RETURN, small ints, OP_1NEGATE, and canonical pushes", () => {
+    expect(bytesToHex(extractNullData(hexToBytes("6a"))!)).toBe("");
+    expect(bytesToHex(extractNullData(hexToBytes("6a00"))!)).toBe("");
+    expect(bytesToHex(extractNullData(hexToBytes("6a4f"))!)).toBe("81");
+    expect(bytesToHex(extractNullData(hexToBytes("6a0181"))!)).toBe("81");
+    for (let n = 1; n <= 16; n++) {
+      const op = (0x50 + n).toString(16);
+      expect(bytesToHex(extractNullData(hexToBytes("6a" + op))!), `OP_${n}`).toBe(
+        n.toString(16).padStart(2, "0"),
+      );
+    }
+    // Deliberate fail-closed divergence from dcrd: OP_RESERVED carries no data.
+    expect(isNullDataScript(hexToBytes("6a50"))).toBe(false);
+    expect(extractNullData(hexToBytes("6a50"))).toBeNull();
+    // Trailing opcodes after single-byte push opcodes are rejected.
+    expect(extractNullData(hexToBytes("6a0000"))).toBeNull();
+    expect(extractNullData(hexToBytes("6a4f00"))).toBeNull();
+    expect(extractNullData(hexToBytes("6a5100"))).toBeNull();
+    // Non-Uint8Array inputs return false / null.
+    expect(isNullDataScript("6a00" as unknown as Uint8Array)).toBe(false);
+    expect(extractNullData(null as unknown as Uint8Array)).toBeNull();
+  });
+
+  test("nullDataScript validates argument type and max length", () => {
+    expect(errorCode(() => nullDataScript("deadbeef" as unknown as Uint8Array))).toBe(
+      "invalid-argument",
+    );
+    expect(errorCode(() => nullDataScript(null as unknown as Uint8Array))).toBe("invalid-argument");
+    expect(errorCode(() => nullDataScript(new Uint8Array(MAX_DATA_CARRIER_SIZE + 1)))).toBe(
+      "element-too-large",
+    );
+  });
+
+  test("extractNullData does not alias the caller's script", () => {
+    const script = Buffer.from(nullDataScript(hexToBytes("deadbeef")));
+    const got = extractNullData(script)!;
+    script.fill(0);
+    expect(bytesToHex(got)).toBe("deadbeef");
   });
 });

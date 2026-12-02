@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { ExtendedKey, hardened } from "../src/hd.js";
 import { networks } from "../src/networks.js";
 import { Reader } from "../src/bytes.js";
-import { payToPubKeyHashScript } from "../src/script.js";
+import { extractNullData, nullDataScript, payToPubKeyHashScript } from "../src/script.js";
+import { compactSignatureToDer, signatureScriptFromCompact } from "../src/sign.js";
 import { outPointFromTxid, Transaction } from "../src/tx.js";
 import { bytesToHex, hexToBytes, vectors, errorCode } from "./helpers.js";
 
@@ -196,5 +197,26 @@ describe("parsed values never alias a caller's Buffer", () => {
       );
       expect(r.offset, "offset untouched").toBe(0);
     }
+  });
+
+  test("nullDataScript, extractNullData and compact signature helpers never alias a caller's Buffer", () => {
+    const payload = Buffer.from("deadbeefcafe", "hex");
+    const script = nullDataScript(payload);
+    payload.fill(0);
+    expect(bytesToHex(extractNullData(script)!)).toBe("deadbeefcafe");
+
+    const scriptBuf = Buffer.from(script);
+    const extracted = extractNullData(scriptBuf)!;
+    scriptBuf.fill(0);
+    expect(bytesToHex(extracted)).toBe("deadbeefcafe");
+
+    const compactBuf = Buffer.from(vectors.compactSig.compactHighS, "hex");
+    const pubBuf = Buffer.from(vectors.compactSig.pubkey, "hex");
+    const der = compactSignatureToDer(compactBuf);
+    const sigScript = signatureScriptFromCompact(compactBuf, pubBuf);
+    compactBuf.fill(0);
+    pubBuf.fill(0);
+    expect(bytesToHex(der)).toBe(vectors.compactSig.derSig);
+    expect(bytesToHex(sigScript)).toBe(vectors.compactSig.sigScript);
   });
 });

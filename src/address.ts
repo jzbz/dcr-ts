@@ -19,6 +19,8 @@ import { hash160 } from "./hash.js";
 import type { Network } from "./networks.js";
 import { isPrefixBytes, networks } from "./networks.js";
 import {
+  classifyScript,
+  OP,
   payToPubKeyAltScript,
   payToPubKeyHashAltScript,
   payToPubKeyHashScript,
@@ -394,7 +396,12 @@ export function addressFromPubKey(pubKey: Uint8Array, network: Network): string 
   return pubKeyHashAddress(hash160(pubKey), network);
 }
 
-/** Derive the P2SH address that pays to `redeemScript`. */
+/**
+ * Derive the P2SH address that pays to `redeemScript` (`hash160(redeemScript)`).
+ *
+ * To decode an output's locking script (`pkScript`) back into an address, use
+ * {@link addressFromPkScript} instead.
+ */
 export function addressFromScript(redeemScript: Uint8Array, network: Network): string {
   return scriptHashAddress(hash160(redeemScript), network);
 }
@@ -522,5 +529,76 @@ export function addressToScript(address: string, network: Network): Uint8Array {
     case "pubkey-schnorr":
       return payToPubKeyAltScript(d.pubKey, 2);
   }
+}
+
+/**
+ * Decode a standard version-0 payment `pkScript` back into an address for
+ * `network`, or return `null` if the script is not a recognised single-address
+ * payment template.
+ *
+ * Inverse of {@link addressToScript} for all seven templates it produces:
+ * P2PKH (secp256k1 ECDSA, Ed25519, secp256k1 Schnorr), P2SH, and bare P2PK
+ * (compressed secp256k1 ECDSA, Ed25519, secp256k1 Schnorr). Returns `null` for
+ * `OP_RETURN`, multi-sig, stake, treasury, non-standard scripts, or bare P2PK
+ * scripts whose embedded key is not a valid curve point.
+ *
+ * Do not confuse this with {@link addressFromScript}, which hashes a *redeem
+ * script* to derive a P2SH address rather than decoding an output's `pkScript`.
+ */
+export function addressFromPkScript(pkScript: Uint8Array, network: Network): string | null {
+  if (!isBytes(pkScript)) {
+    throw err("invalid-argument", "addressFromPkScript", `pkScript must be a Uint8Array, got ${typeName(pkScript)}`);
+  }
+  assertNetwork(network, "addressFromPkScript");
+
+  const classified = classifyScript(pkScript);
+  if (classified) {
+    switch (classified.kind) {
+      case "pubkeyhash-ecdsa":
+        return pubKeyHashAddress(classified.hash, network);
+      case "pubkeyhash-ed25519":
+        return pubKeyHashEd25519Address(classified.hash, network);
+      case "pubkeyhash-schnorr":
+        return pubKeyHashSchnorrAddress(classified.hash, network);
+      case "scripthash":
+        return scriptHashAddress(classified.hash, network);
+    }
+  }
+
+  // Bare P2PK (compressed secp256k1 ECDSA): OP_DATA_33 <33B pubkey> OP_CHECKSIG.
+  if (
+    pkScript.length === 35 &&
+    pkScript[0] === OP.DATA_33 &&
+    (pkScript[1] === 0x02 || pkScript[1] === 0x03) &&
+    pkScript[34] === OP.CHECKSIG
+  ) {
+    const pubKey = pkScript.subarray(1, 34);
+    return isValidPublicKey(pubKey) ? pubKeyAddress(pubKey, network) : null;
+  }
+
+  // Bare P2PK (Ed25519): OP_DATA_32 <32B pubkey> OP_1 OP_CHECKSIGALT.
+  if (
+    pkScript.length === 35 &&
+    pkScript[0] === OP.DATA_32 &&
+    pkScript[33] === OP.OP_1 &&
+    pkScript[34] === OP.CHECKSIGALT
+  ) {
+    const pubKey = pkScript.subarray(1, 33);
+    return isValidEd25519PublicKey(pubKey) ? pubKeyEd25519Address(pubKey, network) : null;
+  }
+
+  // Bare P2PK (secp256k1 Schnorr): OP_DATA_33 <33B pubkey> OP_2 OP_CHECKSIGALT.
+  if (
+    pkScript.length === 36 &&
+    pkScript[0] === OP.DATA_33 &&
+    (pkScript[1] === 0x02 || pkScript[1] === 0x03) &&
+    pkScript[34] === OP.OP_2 &&
+    pkScript[35] === OP.CHECKSIGALT
+  ) {
+    const pubKey = pkScript.subarray(1, 34);
+    return isValidPublicKey(pubKey) ? pubKeySchnorrAddress(pubKey, network) : null;
+  }
+
+  return null;
 }
 

@@ -1,9 +1,10 @@
 /**
  * Minimal Decred script support: opcode constants, canonical data pushes, the
- * standard payment-script builders and matching classifiers.
+ * standard payment-script and null-data (`OP_RETURN`) builders, and matching
+ * classifiers.
  *
  * This is deliberately not a full script engine — it covers the templates a
- * wallet needs to build and recognise: P2PKH, P2SH and bare P2PK.
+ * wallet needs to build and recognise: P2PKH, P2SH, bare P2PK and `OP_RETURN`.
  */
 import { err } from "./errors.js";
 import { copyOf, isBytes, shown, typeName } from "./bytes.js";
@@ -24,6 +25,7 @@ export const OP = {
   OP_1: 0x51,
   OP_2: 0x52,
   OP_16: 0x60,
+  RETURN: 0x6a,
   DUP: 0x76,
   EQUAL: 0x87,
   EQUALVERIFY: 0x88,
@@ -38,6 +40,12 @@ export const OP = {
  * over this can never run.
  */
 export const MAX_SCRIPT_ELEMENT_SIZE = 2048;
+
+/**
+ * Largest payload allowed in a standard version-0 `OP_RETURN` null-data script
+ * (dcrd `stdscript.MaxDataCarrierSizeV0`).
+ */
+export const MAX_DATA_CARRIER_SIZE = 256;
 
 /**
  * Encode a canonical data push — the smallest valid encoding for `data`.
@@ -317,4 +325,93 @@ export function classifyScript(script: Uint8Array): { kind: ScriptKind; hash: Ui
     }
   }
   return null;
+}
+
+/**
+ * Build a standard version-0 provably-pruneable `OP_RETURN` script carrying
+ * `data` (dcrd `stdscript.ProvablyPruneableScriptV0`).
+ *
+ * `data` must be at most {@link MAX_DATA_CARRIER_SIZE} (256) bytes and is
+ * pushed with the canonical opcode from {@link pushData}. Note that both `[]`
+ * and `[0x00]` encode as `OP_RETURN OP_0`, matching dcrd's `ScriptBuilder`, so
+ * {@link extractNullData} decodes both back to an empty `Uint8Array`.
+ */
+export function nullDataScript(data: Uint8Array): Uint8Array {
+  if (!isBytes(data)) {
+    throw err("invalid-argument", "nullDataScript", `data must be a Uint8Array, got ${typeName(data)}`);
+  }
+  if (data.length > MAX_DATA_CARRIER_SIZE) {
+    throw err(
+      "element-too-large",
+      "nullDataScript",
+      `${data.length} bytes exceeds MaxDataCarrierSize (${MAX_DATA_CARRIER_SIZE})`,
+    );
+  }
+  const pushed = pushData(data);
+  const out = new Uint8Array(1 + pushed.length);
+  out[0] = OP.RETURN;
+  out.set(pushed, 1);
+  return out;
+}
+
+/**
+ * Extract the payload from a standard version-0 `OP_RETURN` null-data script,
+ * or `null` if the script is not one.
+ *
+ * Enforces dcrd's canonical single-push rule (`stdscript.IsNullDataScriptV0`):
+ * either a bare `OP_RETURN` (empty payload) or `OP_RETURN` followed by exactly
+ * one canonical data push of at most {@link MAX_DATA_CARRIER_SIZE} (256) bytes,
+ * with no trailing opcodes. One deliberate fail-closed divergence from dcrd:
+ * `OP_RETURN OP_RESERVED` (`0x6a 0x50`) is rejected here because `OP_RESERVED`
+ * carries no data, whereas dcrd's `isCanonicalPushV0` accepts any opcode up to
+ * `OP_16`.
+ *
+ * Returns a fresh copy so mutating `script` afterwards cannot alias the
+ * extracted bytes.
+ */
+export function extractNullData(script: Uint8Array): Uint8Array | null {
+  if (!isBytes(script) || script.length < 1 || script[0] !== OP.RETURN) return null;
+  if (script.length === 1) return new Uint8Array(0);
+
+  const op = script[1]!;
+  if (op === OP.OP_0) {
+    return script.length === 2 ? new Uint8Array(0) : null;
+  }
+  if (op === OP.OP_1NEGATE) {
+    return script.length === 2 ? Uint8Array.of(0x81) : null;
+  }
+  if (op >= OP.OP_1 && op <= OP.OP_16) {
+    return script.length === 2 ? Uint8Array.of(op - 0x50) : null;
+  }
+  if (op >= 0x01 && op <= 0x4b) {
+    if (script.length !== 2 + op) return null;
+    // Matches dcrd's isCanonicalPushV0: a single byte 0..16 must use OP_0 or OP_1..OP_16.
+    if (op === 1 && script[2]! <= 16) return null;
+    return copyOf(script, 2, op);
+  }
+  if (op === OP.PUSHDATA1) {
+    if (script.length < 3) return null;
+    const len = script[2]!;
+    if (len < OP.PUSHDATA1 || script.length !== 3 + len) return null;
+    return copyOf(script, 3, len);
+  }
+  if (op === OP.PUSHDATA2) {
+    if (script.length < 4) return null;
+    const len = script[2]! | (script[3]! << 8);
+    if (len <= 0xff || len > MAX_DATA_CARRIER_SIZE || script.length !== 4 + len) return null;
+    return copyOf(script, 4, len);
+  }
+  // OP_PUSHDATA4 (canonical only above 65535 > MAX_DATA_CARRIER_SIZE),
+  // OP_RESERVED (0x50), and every opcode above OP_16 are rejected.
+  return null;
+}
+
+/**
+ * True when `script` is a standard version-0 `OP_RETURN` null-data script
+ * carrying at most {@link MAX_DATA_CARRIER_SIZE} (256) bytes.
+ *
+ * Equivalent to `extractNullData(script) !== null`.
+ */
+export function isNullDataScript(script: Uint8Array): boolean {
+  return extractNullData(script) !== null;
 }

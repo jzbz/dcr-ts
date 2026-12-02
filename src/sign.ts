@@ -8,7 +8,7 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { err } from "./errors.js";
 import { isBytes, shown, typeName } from "./bytes.js";
-import { assertPrivateKey, publicKeyFromPrivate } from "./keys.js";
+import { assertPrivateKey, assertPubKey, CURVE_ORDER, publicKeyFromPrivate } from "./keys.js";
 import { pushData } from "./script.js";
 import {
   assertSignableSigHashType,
@@ -161,6 +161,70 @@ export function signatureScript(
 ): Uint8Array {
   const rawSig = rawTxInSignature(tx, idx, subScript, hashType, privateKey, cachedPrefix);
   return assembleSignatureScript(rawSig, publicKeyFromPrivate(privateKey, compressed));
+}
+
+/**
+ * Convert a 64-byte compact ECDSA signature (`r ‖ s`, big-endian) into the
+ * canonical low-S BIP-66 DER encoding required by dcrd.
+ *
+ * Intended for external signers (threshold/MPC ceremonies, HSMs, hardware
+ * wallets) that sign a Decred signature hash from {@link calcSignatureHash} and
+ * return raw 64-byte `(r, s)` pairs rather than DER. A high-S signature
+ * (`s > n/2`) is normalised to `n - s` before DER encoding, because dcrd's
+ * script engine rejects high-S unconditionally.
+ */
+export function compactSignatureToDer(compactSignature: Uint8Array): Uint8Array {
+  if (!isBytes(compactSignature)) {
+    throw err(
+      "invalid-argument",
+      "compactSignatureToDer",
+      `compact signature must be a Uint8Array, got ${typeName(compactSignature)}`,
+    );
+  }
+  if (compactSignature.length !== 64) {
+    throw err(
+      "bad-length",
+      "compactSignatureToDer",
+      `compact signature must be 64 bytes, got ${compactSignature.length}`,
+    );
+  }
+  let sig: ReturnType<typeof secp256k1.Signature.fromBytes>;
+  try {
+    sig = secp256k1.Signature.fromBytes(compactSignature, "compact");
+  } catch {
+    throw err(
+      "invalid-signature",
+      "compactSignatureToDer",
+      "signature r and s must each be in 1..n-1",
+    );
+  }
+  const lowS = sig.hasHighS() ? new secp256k1.Signature(sig.r, CURVE_ORDER - sig.s) : sig;
+  return lowS.toBytes("der");
+}
+
+/**
+ * Build a P2PKH signature script (`push(<DER-sig ‖ hashType>) push(<pubkey>)`)
+ * from an external 64-byte compact ECDSA signature (`r ‖ s`) and its public key.
+ *
+ * Normalises high-S to low-S, encodes canonical BIP-66 DER via
+ * {@link compactSignatureToDer}, appends `hashType`, and validates both
+ * `hashType` (one of the six hash types dcrd accepts) and `publicKey` (33-byte
+ * compressed or 65-byte uncompressed secp256k1 curve point). Callers that want
+ * to check the signature locally before broadcast can pass the output of
+ * {@link compactSignatureToDer} to {@link verifyHash}.
+ */
+export function signatureScriptFromCompact(
+  compactSignature: Uint8Array,
+  publicKey: Uint8Array,
+  hashType: SigHashType | number = SigHashType.All,
+): Uint8Array {
+  assertSignableSigHashType(hashType);
+  assertPubKey(publicKey, "signatureScriptFromCompact");
+  const der = compactSignatureToDer(compactSignature);
+  const rawSig = new Uint8Array(der.length + 1);
+  rawSig.set(der);
+  rawSig[der.length] = hashType & 0xff;
+  return assembleSignatureScript(rawSig, publicKey);
 }
 
 /**
