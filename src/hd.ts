@@ -58,7 +58,6 @@ import { copyOf, isBytes, shown, typeName } from "./bytes.js";
 import { hash160 } from "./hash.js";
 import {
   isValidPrivateKey,
-  isValidPublicKey,
   parsePublicKeyPoint,
   privateKeyTweakAdd,
   publicKeyFromPrivate,
@@ -521,10 +520,11 @@ export class ExtendedKey {
     if (keyData[0] !== 0x02 && keyData[0] !== 0x03) {
       throw err("invalid-public-key", "ExtendedKey.fromSerialized", `a compressed public key must start with 0x02 or 0x03, got 0x${keyData[0]!.toString(16).padStart(2, "0")}`);
     }
-    if (!isValidPublicKey(keyData)) {
+    const point = parsePublicKeyPoint(keyData);
+    if (point === null) {
       throw err("invalid-public-key", "ExtendedKey.fromSerialized", "public key is not a valid curve point");
     }
-    return new ExtendedKey(
+    const key = new ExtendedKey(
       network,
       false,
       null,
@@ -534,6 +534,10 @@ export class ExtendedKey {
       parentFingerprint,
       childNumber,
     );
+    // Keep the validated point so the first public derive() does not pay a
+    // second modular square root decompression.
+    key.cachedPoint = point;
+    return key;
   }
 }
 
