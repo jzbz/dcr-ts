@@ -252,10 +252,14 @@ export class Writer {
       if (v < 0xfd) return this.u8(v);
       if (v <= 0xffff) return this.u8(0xfd).u16(v);
       if (v <= 0xffffffff) return this.u8(0xfe).u32(v);
-      // Past 2^32 it is a u64 field, and `Writer.u64` is what rejects a number
-      // too large to be one — so this converts and lets that check stand rather
-      // than duplicating its bound here.
-      return this.u8(0xff).u64(BigInt(v));
+      // Past 2^32 it is a u64 field. Check the u64 ceiling before writing the
+      // 0xff tag byte so an out-of-range value never leaves a dangling byte in
+      // the buffer, while preserving Writer.u64 as the reported operation.
+      const big = BigInt(v);
+      if (big > 0xffffffffffffffffn) {
+        throw err("out-of-range", "Writer.u64", "value must fit in an unsigned 64-bit integer");
+      }
+      return this.u8(0xff).u64(big);
     }
     // Anything that is not a number and not a bigint is rejected here rather
     // than fed to the ladder below. Letting it through would not merely change
@@ -270,6 +274,9 @@ export class Writer {
     if (n < 0xfdn) return this.u8(Number(n));
     if (n <= 0xffffn) return this.u8(0xfd).u16(Number(n));
     if (n <= 0xffffffffn) return this.u8(0xfe).u32(Number(n));
+    if (n > 0xffffffffffffffffn) {
+      throw err("out-of-range", "Writer.u64", "value must fit in an unsigned 64-bit integer");
+    }
     return this.u8(0xff).u64(n);
   }
 

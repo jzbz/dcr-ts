@@ -154,14 +154,17 @@ describe("Writer varints and growth", () => {
       ["number", tooBig],
       ["bigint", BigInt(tooBig)],
     ] as const) {
+      const w = new Writer().u8(0xaa);
       let e: unknown;
       try {
-        new Writer().varInt(v);
+        w.varInt(v);
       } catch (caught) {
         e = caught;
       }
       expect((e as DcrError).code, `${label} too big`).toBe("out-of-range");
       expect((e as DcrError).message, `${label} too big`).toMatch(/^Writer\.u64: /);
+      // Rejecting before writing 0xff leaves the writer uncorrupted.
+      expect(bytesToHex(w.finish()), `${label} left writer untouched`).toBe("aa");
     }
     for (const [n, b] of [
       [-1, -1n],
