@@ -829,6 +829,9 @@ describe("typed errors", () => {
       ["addInput tree", () => oneInputTx().addInput({ hash: new Uint8Array(32), index: 0, tree: hostile as unknown as number }), true],
       ["calcSignatureHash hash type", () => calcSignatureHash(subScript, hostile as unknown as number, oneInputTx(), 0), true],
       ["calcSignatureHash index", () => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), hostile as unknown as number), true],
+      ["signP2PKHInputs duplicate object idx", () => signP2PKHInputs(oneInputTx(), [{ idx: hostile as unknown as number, subScript, privateKey: priv }, { idx: hostile as unknown as number, subScript, privateKey: priv }]), true],
+      ["signP2PKHInputs duplicate string idx", () => signP2PKHInputs(oneInputTx(), [{ idx: INJ as unknown as number, subScript, privateKey: priv }, { idx: INJ as unknown as number, subScript, privateKey: priv }]), false],
+      ["signP2PKHInputs duplicate symbol idx", () => { const sym = Symbol("x") as unknown as number; return signP2PKHInputs(oneInputTx(), [{ idx: sym, subScript, privateKey: priv }, { idx: sym, subScript, privateKey: priv }]); }, true],
       ["assertSignableSigHashType", () => assertSignableSigHashType(hostile as unknown as number), true],
       ["generateMnemonic", () => generateMnemonic(hostile as unknown as number), true],
       ["wordlist repeated entry", () => {

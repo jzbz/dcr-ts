@@ -7,7 +7,7 @@
  */
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { err } from "./errors.js";
-import { isBytes, typeName } from "./bytes.js";
+import { isBytes, shown, typeName } from "./bytes.js";
 import { assertPrivateKey, publicKeyFromPrivate } from "./keys.js";
 import { pushData } from "./script.js";
 import {
@@ -276,7 +276,7 @@ export function signP2PKHInputs(
       throw err(
         "invalid-argument",
         "signP2PKHInputs",
-        `input index ${idx} is listed more than once`,
+        `input index ${shown(idx)} is listed more than once`,
       );
     }
     seen.add(idx);
