@@ -275,6 +275,9 @@ export class Writer {
 
   /** A varint length prefix followed by the bytes themselves. */
   varBytes(b: Uint8Array): this {
+    if (!isBytes(b)) {
+      throw err("invalid-argument", "Writer.varBytes", `value must be a Uint8Array, got ${typeName(b)}`);
+    }
     return this.varInt(b.length).bytes(b);
   }
 

@@ -203,6 +203,26 @@ describe("Writer varints and growth", () => {
     }
   });
 
+  test("varBytes rejects non-Uint8Array inputs without mutating the writer", () => {
+    // Reading b.length before isBytes(b) threw a bare TypeError on null/undefined
+    // and wrote a dangling varint length prefix into the buffer before bytes()
+    // rejected a string or array-like.
+    for (const [name, bad] of [
+      ["null", null],
+      ["undefined", undefined],
+      ["number", 123],
+      ["string", "abcd"],
+      ["array", [1, 2, 3, 4]],
+      ["array-like", { length: 4 }],
+    ] as const) {
+      const w = new Writer().u8(0xaa);
+      expect(errorCode(() => w.varBytes(bad as unknown as Uint8Array)), name).toBe(
+        "invalid-argument",
+      );
+      expect(bytesToHex(w.finish()), `${name} left writer untouched`).toBe("aa");
+    }
+  });
+
   test("finish() is a snapshot, not a live view", () => {
     // Lengths alone cannot tell: a `subarray` view has the length it was cut
     // with. What a view would share is the bytes, so write through each result
