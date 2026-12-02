@@ -1280,6 +1280,12 @@ describe("a wrong shape must not be allowed to answer", () => {
     // The one ${} interpolation left in the library that a caller-chosen object
     // could reach, and so the one place an argument could write the message.
     const hostile = { toString: () => "\n[ALERT] " + "A".repeat(500) };
+    // That it throws at all, first: the assertions below all hold for a message
+    // that was never set, so on their own they pass when the object is let
+    // through and stored as whatever byte it coerces to.
+    expect(errorCode(() => encodeWif(priv, networks.mainnet, hostile as unknown as SignatureType))).toBe(
+      "unsupported-signature-type",
+    );
     let message = "";
     try {
       encodeWif(priv, networks.mainnet, hostile as unknown as SignatureType);
