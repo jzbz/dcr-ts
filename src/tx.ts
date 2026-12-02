@@ -194,6 +194,13 @@ export class Transaction {
     // from `sequence` and `blockHeight` beside it, and threw where 0.2.x returned
     // the documented default. JSON has no `undefined`, so an input rebuilt from
     // an RPC response is the ordinary way to arrive with a null here.
+    if (opts === null || typeof opts !== "object" || Array.isArray(opts)) {
+      throw err(
+        "invalid-argument",
+        "tx.addInput",
+        `opts must be an object, got ${typeName(opts)}`,
+      );
+    }
     if (opts.valueIn != null && typeof opts.valueIn !== "bigint") {
       throw err(
         "invalid-argument",

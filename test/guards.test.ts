@@ -2059,4 +2059,23 @@ describe("the boundaries that still read a foreign argument before proving it", 
       ).toBe("invalid-argument");
     }
   });
+
+  test("Transaction.addInput refuses a non-object opts argument", () => {
+    const outPoint = { hash: new Uint8Array(32).fill(0xaa), index: 0, tree: TxTree.Regular };
+    for (const [name, bad] of [
+      ["null", null],
+      ["number", 42],
+      ["string", "opts"],
+      ["boolean", true],
+      ["array", []],
+    ] as Array<[string, unknown]>) {
+      expect(
+        errorCode(() => new Transaction().addInput(outPoint, bad as never)),
+        `addInput opts ${name}`,
+      ).toBe("invalid-argument");
+    }
+    // Omitting opts or passing undefined still applies the documented defaults.
+    expect(() => new Transaction().addInput(outPoint)).not.toThrow();
+    expect(() => new Transaction().addInput(outPoint, undefined)).not.toThrow();
+  });
 });
