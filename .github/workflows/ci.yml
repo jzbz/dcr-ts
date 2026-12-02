@@ -56,18 +56,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      # Both module formats must load and agree on what they export.
+      # Both module formats must load and agree on what they export. The script
+      # is the one release.yml runs.
       - name: Check the published entry points resolve
-        run: |
-          node -e 'import("./dist/index.js").then(m => {
-            const cjs = require("./dist/index.cjs");
-            const esm = Object.keys(m).sort(), req = Object.keys(cjs).sort();
-            if (esm.length === 0) throw new Error("ESM build exports nothing");
-            if (JSON.stringify(esm) !== JSON.stringify(req)) {
-              throw new Error("ESM and CJS export different symbols");
-            }
-            console.log(`both builds export ${esm.length} symbols`);
-          })'
+        run: .github/check-entry-points.sh
       - name: Show what would be published
         run: npm pack --dry-run
       # Only production dependencies gate the build. Those are what a consumer of

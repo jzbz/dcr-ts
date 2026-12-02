@@ -146,17 +146,9 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      # Same script ci.yml runs.
       - name: Check the published entry points resolve
-        run: |
-          node -e 'import("./dist/index.js").then(m => {
-            const cjs = require("./dist/index.cjs");
-            const esm = Object.keys(m).sort(), req = Object.keys(cjs).sort();
-            if (esm.length === 0) throw new Error("ESM build exports nothing");
-            if (JSON.stringify(esm) !== JSON.stringify(req)) {
-              throw new Error("ESM and CJS export different symbols");
-            }
-            console.log(`both builds export ${esm.length} symbols`);
-          })'
+        run: .github/check-entry-points.sh
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
