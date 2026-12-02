@@ -1987,4 +1987,39 @@ describe("the boundaries that still read a foreign argument before proving it", 
     expect([...checkDecode(pubKeyHashAddress(hash, edges)).subarray(0, 2)]).toEqual([0, 255]);
     expect([...base58Decode(encodeWif(priv, edges)).subarray(0, 2)]).toEqual([255, 0]);
   });
+
+  test("a sparse prefix array is refused instead of coercing holes to zero", () => {
+    // Array.prototype.every skips empty slots in sparse arrays, so a holey array
+    // of the right length passed isPrefixBytes and was written into a Uint8Array
+    // as 0x00 bytes.
+    const m = networks.mainnet;
+    const hash = new Uint8Array(20).fill(0xab);
+    const empty2 = new Array<number>(2);
+    const halfSparse2: number[] = [];
+    halfSparse2[0] = 0x0e;
+    halfSparse2.length = 2; // slot 1 is a hole
+    const empty4 = new Array<number>(4);
+
+    for (const [name, p2] of [
+      ["new Array(2)", empty2],
+      ["[0x0e, <empty>]", halfSparse2],
+    ] as const) {
+      const addrNet = { ...m, pubKeyHashAddrId: p2 };
+      const wifNet = { ...m, privateKeyId: p2 };
+      expect(errorCode(() => pubKeyHashAddress(hash, addrNet as never)), `addr ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => decodeAddress(pubKeyHashAddress(hash, m), addrNet as never)),
+        `decode ${name}`,
+      ).toBe("invalid-argument");
+      expect(errorCode(() => encodeWif(priv, wifNet as never)), `wif ${name}`).toBe(
+        "invalid-argument",
+      );
+    }
+    const hdNet = { ...m, hdPrivateKeyId: empty4 };
+    expect(errorCode(() => ExtendedKey.fromSeed(new Uint8Array(32), hdNet as never))).toBe(
+      "invalid-argument",
+    );
+  });
 });

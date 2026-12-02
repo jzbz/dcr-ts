@@ -110,9 +110,13 @@ export type NetworkName = keyof typeof networks;
  * configured differently. Not re-exported from the package root.
  */
 export function isPrefixBytes(p: unknown, n: number): boolean {
-  return (
-    Array.isArray(p) &&
-    p.length === n &&
-    p.every((b) => Number.isInteger(b) && (b as number) >= 0 && (b as number) <= 255)
-  );
+  if (!Array.isArray(p) || p.length !== n) return false;
+  // Indexed loop rather than `Array.prototype.every`, which skips empty slots
+  // in sparse arrays (letting `new Array(2)` pass and coerce holes to 0x00).
+  for (let i = 0; i < n; i++) {
+    if (!Object.hasOwn(p, i)) return false;
+    const b: unknown = p[i];
+    if (!Number.isInteger(b) || (b as number) < 0 || (b as number) > 255) return false;
+  }
+  return true;
 }
