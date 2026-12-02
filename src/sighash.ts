@@ -89,24 +89,6 @@ export function assertSignableSigHashType(hashType: number): void {
 }
 
 /**
- * The reusable prefix hash for `SigHashAll` without `AnyOneCanPay`.
- *
- * Under that hash type the prefix half of the signature hash does not depend on
- * which input is being signed, and its serialization is byte-identical to the
- * transaction's own prefix serialization — `SigHashSerializePrefix` and
- * `TxSerializeNoWitness` are both `1`, and the bodies are the same. So this is
- * exactly `tx.hash()`, and passing it to {@link calcSignatureHash} as
- * `cachedPrefix` removes the dominant per-input cost when signing.
- *
- * It does **not** make signing linear. The witness half still walks every input
- * on each call (one varint apiece), so signing N inputs stays O(N²) — but the
- * prefix half is the expensive one, since it re-serializes every outpoint and
- * every output script, so the constant drops several times over. README.md,
- * under "Signing several inputs", has the measured figures.
- *
- * This is what dcrd's `cachedPrefix` parameter exists for.
- */
-/**
  * Throw unless `tx` has the shape of a {@link Transaction}.
  *
  * Checked structurally rather than with `instanceof` so a `Transaction` from
@@ -125,6 +107,24 @@ export function assertTransaction(tx: unknown, who: string): asserts tx is Trans
   }
 }
 
+/**
+ * The reusable prefix hash for `SigHashAll` without `AnyOneCanPay`.
+ *
+ * Under that hash type the prefix half of the signature hash does not depend on
+ * which input is being signed, and its serialization is byte-identical to the
+ * transaction's own prefix serialization — `SigHashSerializePrefix` and
+ * `TxSerializeNoWitness` are both `1`, and the bodies are the same. So this is
+ * exactly `tx.hash()`, and passing it to {@link calcSignatureHash} as
+ * `cachedPrefix` removes the dominant per-input cost when signing.
+ *
+ * It does **not** make signing linear. The witness half still walks every input
+ * on each call (one varint apiece), so signing N inputs stays O(N²) — but the
+ * prefix half is the expensive one, since it re-serializes every outpoint and
+ * every output script, so the constant drops several times over. README.md,
+ * under "Signing several inputs", has the measured figures.
+ *
+ * This is what dcrd's `cachedPrefix` parameter exists for.
+ */
 export function sigHashPrefixAll(tx: Transaction): Uint8Array {
   assertTransaction(tx, "sigHashPrefixAll");
   return tx.hash();
@@ -204,12 +204,13 @@ export function calcSignatureHash(
   const prefixIsInputIndependent = masked === SigHashType.All && !anyoneCanPay;
   let prefixHash: Uint8Array;
   if (cachedPrefix !== undefined && prefixIsInputIndependent) {
-    // Shape before length, because `prefixHash` goes on to be written with
-    // `Writer.bytes`, which coerces rather than fails. A 32-character string does
-    // not throw here: it commits the preimage to 32 zero bytes, so the prefix
-    // half stops distinguishing transactions at all and the caller gets a
-    // well-formed signature over a message that is not the one they hold. That is
-    // the silent form of the stale-cache hazard this parameter is documented
+    // Shape before length, because `prefixHash` goes on to be copied into the
+    // final preimage with `Uint8Array.prototype.set`, which coerces element by
+    // element rather than failing. A 32-character string does not throw there:
+    // it commits the preimage to 32 zero bytes, so the prefix half stops
+    // distinguishing transactions at all and the caller gets a well-formed
+    // signature over a message that is not the one they hold. That is the
+    // silent form of the stale-cache hazard this parameter is documented
     // against, so it is checked the same way.
     if (!isBytes(cachedPrefix)) {
       throw err("invalid-argument", "sighash", `cachedPrefix must be a Uint8Array, got ${typeName(cachedPrefix)}`);
