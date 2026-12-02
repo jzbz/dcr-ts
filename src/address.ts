@@ -25,7 +25,7 @@ import {
   payToPubKeyScript,
   payToScriptHashScript,
 } from "./script.js";
-import { copyOf, isBytes, typeName } from "./bytes.js";
+import { copyOf, isBytes, shown, typeName } from "./bytes.js";
 import {
   assertCompressedPubKey,
   assertEd25519PubKey,
@@ -180,6 +180,23 @@ function sameNetwork(a: Network, b: Network): boolean {
       eq2(a.pubKeyHashSchnorrAddrId, b.pubKeyHashSchnorrAddrId) &&
       eq2(a.scriptHashAddrId, b.scriptHashAddrId))
   );
+}
+
+/** A network name plain enough to repeat in an error message as it stands. */
+const PLAIN_NETWORK_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
+
+/**
+ * Render a caller's `network.name` for an error message.
+ *
+ * The name is the caller's own text: {@link assertNetwork} asks only that it be
+ * a string, and a `Network` read out of a config file carries whatever the file
+ * said. So it gets what every other string argument gets — `shown`, which
+ * escapes control characters and clips — except when it is an ordinary short
+ * name, which is printed bare, so that the message for the four built-in
+ * networks reads exactly as it always has.
+ */
+function networkLabel(name: string): string {
+  return PLAIN_NETWORK_NAME.test(name) ? name : shown(name);
 }
 
 /**
@@ -439,7 +456,7 @@ export function decodeAddress(address: string, network?: Network): DecodedAddres
     throw err(
       "wrong-network",
       "decodeAddress",
-      `address is a ${match.kind} address for ${match.network.name}, not ${network.name}`,
+      `address is a ${match.kind} address for ${match.network.name}, not ${networkLabel(network.name)}`,
     );
   }
 

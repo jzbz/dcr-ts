@@ -1361,6 +1361,33 @@ describe("a network is the same network when its bytes are", () => {
     expect(message).toContain("not testnet3");
   });
 
+  test("the wrong-network message does not repeat a network's name verbatim", () => {
+    // `name` is the caller's: a `Network` is only required to carry a string
+    // there, and one read out of a config file carries whatever the file said.
+    // It was interpolated as-is, the one string argument left that reached a
+    // message without being escaped or clipped.
+    const named = (name: string) => {
+      let message = "";
+      try {
+        decodeAddress(addr, { ...networks.testnet3, name });
+      } catch (e) {
+        expect(e).toBeInstanceOf(DcrError);
+        expect((e as DcrError).code).toBe("wrong-network");
+        message = (e as DcrError).message;
+      }
+      return message;
+    };
+    for (const name of ["x\n[ALERT] " + "A".repeat(5000), "\u001b[31mred", "a".repeat(300), ""]) {
+      const message = named(name);
+      expect(message, JSON.stringify(name).slice(0, 40)).toContain("for mainnet, not ");
+      // eslint-disable-next-line no-control-regex
+      expect(message, JSON.stringify(message).slice(0, 120)).not.toMatch(/[\u0000-\u001f\u007f]/);
+      expect(message.length).toBeLessThan(200);
+    }
+    // An ordinary name still reads as it did, unquoted.
+    expect(named("my-private-net.2")).toContain("for mainnet, not my-private-net.2");
+  });
+
   test("an unknown prefix is still told apart from a wrong network", () => {
     const nonsense = checkEncode(new Uint8Array([0xff, 0xff, ...hash]));
     expect(errorCode(() => decodeAddress(nonsense, networks.mainnet))).toBe("unknown-prefix");
