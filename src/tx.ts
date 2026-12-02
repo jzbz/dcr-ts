@@ -418,6 +418,9 @@ export class Transaction {
 
 /** Build an OutPoint from a txid *string* (reverses to internal byte order). */
 export function outPointFromTxid(txid: string, index: number, tree = TxTree.Regular): OutPoint {
+  if (typeof txid !== "string") {
+    throw err("invalid-argument", "outPointFromTxid", `txid must be a string, got ${typeName(txid)}`);
+  }
   if (!/^[0-9a-fA-F]{64}$/.test(txid)) {
     throw err("invalid-argument", "outPointFromTxid", "txid must be 64 hex characters");
   }

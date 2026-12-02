@@ -139,6 +139,15 @@ describe("transaction wire format", () => {
   test("outPointFromTxid validates its input", () => {
     expect(errorCode(() => outPointFromTxid("zz".repeat(32), 0))).toBe("invalid-argument");
     expect(errorCode(() => outPointFromTxid("ab", 0))).toBe("invalid-argument");
+    // Non-strings must not be coerced by RegExp.prototype.test (Symbol throws
+    // bare TypeError; an object with a 64-hex toString() passes .test() and
+    // then throws bare TypeError on .slice()).
+    expect(errorCode(() => outPointFromTxid(Symbol("x") as unknown as string, 0))).toBe(
+      "invalid-argument",
+    );
+    expect(
+      errorCode(() => outPointFromTxid({ toString: () => "aa".repeat(32) } as unknown as string, 0)),
+    ).toBe("invalid-argument");
     const op = outPointFromTxid("00".repeat(31) + "ff", 3);
     // Display order is reversed into internal order.
     expect(op.hash[0]).toBe(0xff);
