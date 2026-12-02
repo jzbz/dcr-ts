@@ -687,10 +687,17 @@ func main() {
 	//
 	// The previous version of this entry emitted tx3.TxHash(), which is already
 	// pinned as tx3.txid — so it restated a value the suite had and settled
-	// nothing. What actually needs pinning is the pair: the prefix bytes whose
-	// hash is the cache, and the sighashes dcrd produces when that cache is
-	// *supplied*. If a port's cached path diverged from its uncached one, only
+	// nothing. What a port needs pinned is the pair: the prefix bytes whose
+	// hash is the cache, and the SigHashAll hashes its cached path has to
+	// reproduce. If a port's cached path diverged from its uncached one, only
 	// the second half would catch it.
+	//
+	// The cache is passed to dcrd below, but dcrd does not read it: txscript
+	// uses cachedPrefix only when its optimizeSigVerification constant is true,
+	// and at the version go.mod pins it is false. So these are dcrd's ordinary
+	// uncached hashes, equal to tx3's 0x01 entries above. They are still what a
+	// cached path must match; what this section cannot show is dcrd itself
+	// treating the transaction's prefix hash as interchangeable with the cache.
 	tx3PrefixSer, err := tx3.BytesPrefix()
 	ck(err)
 	// In Decred TxHash() *is* the prefix hash — the txid hashes the prefix only,
@@ -706,7 +713,7 @@ func main() {
 		"tx3PrefixSer":  hx(tx3PrefixSer),
 		"tx3PrefixHash": tx3PrefixHash.String(),
 		"cachedAll":     cachedHashes,
-		"note":          "blake256(tx3PrefixSer) is the cache; cachedAll are dcrd's SigHashAll hashes computed with it supplied",
+		"note":          "blake256(tx3PrefixSer) is the cache a port may reuse; cachedAll are dcrd's SigHashAll hashes for tx3, which dcrd computes without reading the cache it is passed",
 	}
 
 	// Whether a script tokenizes is a consensus gate: dcrd's exported
