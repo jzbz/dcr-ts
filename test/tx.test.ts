@@ -546,6 +546,49 @@ describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {
       ),
     ).toBe("invalid-hash-type");
   });
+
+  test("signP2PKHInputs computes the cached prefix only for non-empty SigHashAll batches", () => {
+    const priv = hexToBytes(vectors.keys.privHex);
+    const countHashCalls = (tx: Transaction): { calls: () => number } => {
+      let n = 0;
+      const orig = tx.hash.bind(tx);
+      tx.hash = () => {
+        n++;
+        return orig();
+      };
+      return { calls: () => n };
+    };
+
+    const txAll = nInOut(2);
+    const cAll = countHashCalls(txAll);
+    signP2PKHInputs(
+      txAll,
+      [
+        { idx: 0, subScript: outScript, privateKey: priv },
+        { idx: 1, subScript: outScript, privateKey: priv },
+      ],
+      SigHashType.All,
+    );
+    expect(cAll.calls(), "SigHashAll computes prefix once").toBe(1);
+
+    const txEmpty = nInOut(2);
+    const cEmpty = countHashCalls(txEmpty);
+    signP2PKHInputs(txEmpty, [], SigHashType.All);
+    expect(cEmpty.calls(), "empty batch skips prefix hash").toBe(0);
+
+    for (const ht of [
+      SigHashType.None,
+      SigHashType.Single,
+      SigHashType.All | SigHashType.AnyOneCanPay,
+      SigHashType.None | SigHashType.AnyOneCanPay,
+      SigHashType.Single | SigHashType.AnyOneCanPay,
+    ]) {
+      const txOther = nInOut(2);
+      const cOther = countHashCalls(txOther);
+      signP2PKHInputs(txOther, [{ idx: 0, subScript: outScript, privateKey: priv }], ht);
+      expect(cOther.calls(), `hashType=0x${ht.toString(16)} skips prefix hash`).toBe(0);
+    }
+  });
 });
 
 describe("signing", () => {

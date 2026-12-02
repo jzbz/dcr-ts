@@ -281,7 +281,10 @@ export function signP2PKHInputs(
     }
     seen.add(idx);
   }
-  const cachedPrefix = sigHashPrefixAll(tx);
+  // Only SigHashAll without AnyOneCanPay uses the cached prefix; skip it for
+  // other hash types and empty batches so no unused prefix hash is computed.
+  const cachedPrefix =
+    toSign.length > 0 && hashType === SigHashType.All ? sigHashPrefixAll(tx) : undefined;
   // Every script is built before any is assigned. Assigning as each was built
   // left a batch refused at entry k with entries 0..k-1 signed and the rest not
   // — a state no successful call produces, which a caller who caught the error
