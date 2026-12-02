@@ -23,7 +23,8 @@ jobs:
     strategy:
       matrix:
         # package.json's runtime floor is >=20.19.0 (matching @noble/* 2.4.0);
-        # vitest 5 requires ^22.12 || ^24 || >=26, so 22 is the lowest CI node.
+        # vitest 5 requires ^22.12 || ^24 || >=26, so 22 is the lowest node the
+        # suite can run on. The `floor` job below covers 20.19.0 itself.
         node-version: [22, 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +36,27 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # package.json promises Node >=20.19.0, and the test job cannot check it,
+  # because vitest does not run that far down. What can go wrong on the floor
+  # and nowhere else is loading: the CommonJS build `require`s @noble and
+  # @scure, which ship ES modules only, so it depends on the runtime letting
+  # `require` load one. So this builds on exactly the floor and loads both
+  # published builds there, which is the first thing a consumer on that version
+  # does. It runs no tests; the dev toolchain's own engine ranges start above
+  # the floor, which npm reports as a warning and nothing more.
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "20.19.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Check the published entry points resolve
+        run: .github/check-entry-points.sh
 
   coverage:
     runs-on: ubuntu-latest
