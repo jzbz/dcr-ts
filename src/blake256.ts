@@ -52,6 +52,8 @@ export const BLAKE256_BLOCK_LENGTH = 64;
 // Scratch buffers reused across the whole module (single-threaded JS).
 const V = new Uint32Array(16);
 const M = new Uint32Array(16);
+const H = new Uint32Array(8);
+const PAD = new Uint8Array(BLAKE256_BLOCK_LENGTH);
 
 /**
  * The BLAKE-256 compression function. `nullt` selects the "no counter" mode
@@ -284,39 +286,42 @@ export class Blake256 {
   digest(): Uint8Array {
     if (this.finished) throw err("invalid-argument", "Blake256", "digest called twice");
     this.finished = true;
-
-    const rem = this.buflen;
-    const block = new Uint8Array(BLAKE256_BLOCK_LENGTH);
-    block.set(this.buf.subarray(0, rem));
-
-    if (rem <= 55) {
-      // Everything fits in one final block.
-      block[rem] = 0x80; // padding start ('1' bit)
-      block[55]! |= 0x01; // BLAKE-256 domain bit (merges to 0x81 when rem === 55)
-      writeLen(block, this.total);
-      // A block with no message bytes carries a zero counter (nullt).
-      if (rem === 0) compress(this.h, block, 0, 0, 0, true);
-      else compress(this.h, block, 0, lo32(this.total), hi32(this.total), false);
-    } else {
-      // Not enough room for the length: emit a data block then a padding block.
-      block[rem] = 0x80;
-      compress(this.h, block, 0, lo32(this.total), hi32(this.total), false);
-      const tail = new Uint8Array(BLAKE256_BLOCK_LENGTH);
-      tail[55] = 0x01;
-      writeLen(tail, this.total);
-      compress(this.h, tail, 0, 0, 0, true);
-    }
-
-    const out = new Uint8Array(BLAKE256_DIGEST_LENGTH);
-    for (let i = 0; i < 8; i++) {
-      const v = this.h[i]!;
-      out[i * 4] = (v >>> 24) & 0xff;
-      out[i * 4 + 1] = (v >>> 16) & 0xff;
-      out[i * 4 + 2] = (v >>> 8) & 0xff;
-      out[i * 4 + 3] = v & 0xff;
-    }
-    return out;
+    // `this.buf` is private and never read after `finished` becomes true, so
+    // padding directly in place avoids allocating 1-2 temporary 64-byte blocks.
+    return finalize(this.h, this.buf, this.buflen, this.total);
   }
+}
+
+/** Pad the remainder in `pad[0..rem-1]` in place, compress, and return the 32-byte digest. */
+function finalize(h: Uint32Array, pad: Uint8Array, rem: number, total: number): Uint8Array {
+  pad.fill(0, rem);
+  if (rem <= 55) {
+    // Everything fits in one final block.
+    pad[rem] = 0x80; // padding start ('1' bit)
+    pad[55]! |= 0x01; // BLAKE-256 domain bit (merges to 0x81 when rem === 55)
+    writeLen(pad, total);
+    // A block with no message bytes carries a zero counter (nullt).
+    if (rem === 0) compress(h, pad, 0, 0, 0, true);
+    else compress(h, pad, 0, lo32(total), hi32(total), false);
+  } else {
+    // Not enough room for the length: emit a data block then a padding block.
+    pad[rem] = 0x80;
+    compress(h, pad, 0, lo32(total), hi32(total), false);
+    pad.fill(0);
+    pad[55] = 0x01;
+    writeLen(pad, total);
+    compress(h, pad, 0, 0, 0, true);
+  }
+
+  const out = new Uint8Array(BLAKE256_DIGEST_LENGTH);
+  for (let i = 0; i < 8; i++) {
+    const v = h[i]!;
+    out[i * 4] = (v >>> 24) & 0xff;
+    out[i * 4 + 1] = (v >>> 16) & 0xff;
+    out[i * 4 + 2] = (v >>> 8) & 0xff;
+    out[i * 4 + 3] = v & 0xff;
+  }
+  return out;
 }
 
 /**
@@ -350,5 +355,22 @@ function writeLen(block: Uint8Array, totalBytes: number): void {
 
 /** One-shot BLAKE-256. Returns the 32-byte digest. */
 export function blake256(data: Uint8Array): Uint8Array {
-  return new Blake256().update(data).digest();
+  if (!isBytes(data)) {
+    throw err("invalid-argument", "Blake256", `data must be a Uint8Array, got ${typeName(data)}`);
+  }
+  H[0] = IV[0]!; H[1] = IV[1]!; H[2] = IV[2]!; H[3] = IV[3]!;
+  H[4] = IV[4]!; H[5] = IV[5]!; H[6] = IV[6]!; H[7] = IV[7]!;
+
+  const n = data.length;
+  let i = 0;
+  while (n - i >= BLAKE256_BLOCK_LENGTH) {
+    const end = i + BLAKE256_BLOCK_LENGTH;
+    compress(H, data, i, lo32(end), hi32(end), false);
+    i = end;
+  }
+  const rem = n - i;
+  if (rem > 0) {
+    for (let j = 0; j < rem; j++) PAD[j] = data[i + j]!;
+  }
+  return finalize(H, PAD, rem, n);
 }
