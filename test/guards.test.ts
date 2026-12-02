@@ -876,6 +876,42 @@ describe("typed errors", () => {
     }
   });
 
+  test("a string's C1 controls and line separators are escaped like its C0 ones", () => {
+    // The escape used to stop at the ASCII controls. U+0080 to U+009F are
+    // controls too — U+009B is a one-character CSI, U+0085 a next-line — and
+    // U+2028 and U+2029 end a line wherever Unicode line breaks are honoured,
+    // so each of them could still split a log line or start a terminal sequence.
+    const calls: Array<[string, string, () => unknown]> = [
+      ["base58Decode", "\\u009b", () => base58Decode("\u009b31mDs")],
+      ["decodeAddress", "\\u0085", () => decodeAddress("Ds\u0085x", networks.mainnet)],
+      ["dcrToAtoms", "\\u2028", () => dcrToAtoms("1\u2028FAKE")],
+      ["ExtendedKey.derivePath", "\\u2029", () => masterKey().derivePath("m/\u2029x")],
+      ["dcrToAtoms, both ends of the range", "\\u0080", () => dcrToAtoms("\u0080\u009f")],
+    ];
+    for (const [who, escaped, fn] of calls) {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, who).toBeInstanceOf(DcrError);
+      const message = (caught as DcrError).message;
+      // eslint-disable-next-line no-control-regex
+      expect(message, `${who}: ${JSON.stringify(message)}`).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+      // Still says which character it was.
+      expect(message, who).toContain(escaped);
+    }
+    // Printable text beyond ASCII is not a control and is left as it was.
+    let plain = "";
+    try {
+      dcrToAtoms("1é€");
+    } catch (e) {
+      plain = (e as DcrError).message;
+    }
+    expect(plain).toContain('"1é€"');
+  });
+
   test("an object's own Symbol.toStringTag cannot write the message", () => {
     // The third way in, after a string echoed as-is and an object's `toString`:
     // a rejected value is named through `Object.prototype.toString`, which reads
