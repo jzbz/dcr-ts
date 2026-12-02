@@ -12,6 +12,7 @@ import { assertPrivateKey, publicKeyFromPrivate } from "./keys.js";
 import { pushData } from "./script.js";
 import {
   assertSignableSigHashType,
+  assertTransaction,
   calcSignatureHash,
   sigHashPrefixAll,
   SigHashType,
@@ -183,6 +184,7 @@ export function signP2PKHInput(
   hashType: SigHashType | number = SigHashType.All,
   compressed = true,
 ): Transaction {
+  assertTransaction(tx, "signP2PKHInput");
   tx.inputs[idx]!.signatureScript = signatureScript(
     tx,
     idx,
@@ -238,6 +240,7 @@ export function signP2PKHInputs(
   hashType: SigHashType | number = SigHashType.All,
 ): Transaction {
   assertSignableSigHashType(hashType);
+  assertTransaction(tx, "signP2PKHInputs");
   // Proven an array of entries before it is read. The loop below used to be a
   // `for…of`, which walked any iterable: `""` signed nothing and returned the
   // transaction as though it were done, and a string's characters destructured

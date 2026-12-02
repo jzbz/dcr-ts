@@ -75,7 +75,27 @@ export function assertSignableSigHashType(hashType: number): void {
  *
  * This is what dcrd's `cachedPrefix` parameter exists for.
  */
+/**
+ * Throw unless `tx` has the shape of a {@link Transaction}.
+ *
+ * Checked structurally rather than with `instanceof` so a `Transaction` from
+ * another copy of this package (dual ESM+CJS) still passes, matching
+ * `isDcrError` and `sameNetwork`.
+ */
+export function assertTransaction(tx: unknown, who: string): asserts tx is Transaction {
+  if (
+    typeof tx !== "object" ||
+    tx === null ||
+    !Array.isArray((tx as Transaction).inputs) ||
+    !Array.isArray((tx as Transaction).outputs) ||
+    typeof (tx as Transaction).hash !== "function"
+  ) {
+    throw err("invalid-argument", who, `tx must be a Transaction, got ${typeName(tx)}`);
+  }
+}
+
 export function sigHashPrefixAll(tx: Transaction): Uint8Array {
+  assertTransaction(tx, "sigHashPrefixAll");
   return tx.hash();
 }
 
@@ -128,6 +148,7 @@ export function calcSignatureHash(
   if (!scriptParses(subScript)) {
     throw err("malformed-script", "sighash", "subScript does not tokenize (malformed data push)");
   }
+  assertTransaction(tx, "sighash");
 
   if (masked === SigHashType.Single && idx >= tx.outputs.length) {
     throw err(

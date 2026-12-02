@@ -2025,4 +2025,38 @@ describe("the boundaries that still read a foreign argument before proving it", 
       "invalid-argument",
     );
   });
+
+  test("sighash and signing entry points refuse a non-Transaction tx with invalid-argument", () => {
+    for (const [name, bad] of [
+      ["undefined", undefined],
+      ["null", null],
+      ["number", 42],
+      ["plain object", {}],
+      ["missing hash method", { inputs: [], outputs: [] }],
+      ["non-array inputs", { inputs: null, outputs: [], hash: () => new Uint8Array(32) }],
+    ] as Array<[string, unknown]>) {
+      const tx = bad as Transaction;
+      expect(errorCode(() => sigHashPrefixAll(tx)), `sigHashPrefixAll ${name}`).toBe("invalid-argument");
+      expect(
+        errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0)),
+        `calcSignatureHash ${name}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => rawTxInSignature(tx, 0, subScript, SigHashType.All, priv)),
+        `rawTxInSignature ${name}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => signatureScript(tx, 0, subScript, SigHashType.All, priv)),
+        `signatureScript ${name}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => signP2PKHInput(tx, 0, subScript, priv)),
+        `signP2PKHInput ${name}`,
+      ).toBe("invalid-argument");
+      expect(
+        errorCode(() => signP2PKHInputs(tx, [])),
+        `signP2PKHInputs ${name}`,
+      ).toBe("invalid-argument");
+    }
+  });
 });
