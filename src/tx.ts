@@ -130,6 +130,47 @@ export function packVersion(version: number, serType: number): number {
   return ((serType << 16) | version) >>> 0;
 }
 
+/**
+ * Throw unless `list` is an array, before anything is read off it.
+ *
+ * `Transaction.inputs` and `Transaction.outputs` are public and assignable, so
+ * the serializers cannot take the declared type on trust any more than
+ * `calcSignatureHash` does: `.length` of `null` is a bare TypeError, and a
+ * string has a `length` of its own.
+ */
+function assertEntryList(list: unknown, what: "inputs" | "outputs", who: string): void {
+  if (!Array.isArray(list)) {
+    throw err("invalid-argument", who, `${what} must be an array, got ${typeName(list)}`);
+  }
+}
+
+/**
+ * Throw unless `input` is an object carrying an outpoint object.
+ *
+ * The arrays are public, so an entry is whatever a caller put there: a hole, a
+ * `null`, an input rebuilt from JSON without its outpoint. Every field read
+ * after this is range- or shape-checked where it is written, but reading a
+ * field off something that is not an object never got that far — it escaped as
+ * the engine's TypeError, outside the contract that everything thrown here is a
+ * `DcrError`. Shared with the signature hash, which walks the same entries.
+ */
+export function assertTxInput(input: unknown, i: number, who: string): asserts input is TxInput {
+  if (input === null || typeof input !== "object") {
+    throw err("invalid-argument", who, `input ${i} must be an object, got ${typeName(input)}`);
+  }
+  const op: unknown = (input as { previousOutPoint?: unknown }).previousOutPoint;
+  if (op === null || typeof op !== "object") {
+    throw err("invalid-argument", who, `input ${i} outpoint must be an object, got ${typeName(op)}`);
+  }
+}
+
+/** Throw unless `output` is an object; the output-side twin of {@link assertTxInput}. */
+export function assertTxOutput(output: unknown, i: number, who: string): asserts output is TxOutput {
+  if (output === null || typeof output !== "object") {
+    throw err("invalid-argument", who, `output ${i} must be an object, got ${typeName(output)}`);
+  }
+}
+
 /** A mutable Decred transaction. */
 export class Transaction {
   version = DEFAULT_TX_VERSION;
@@ -268,8 +309,12 @@ export class Transaction {
   }
 
   private writePrefixBody(w: Writer): void {
+    assertEntryList(this.inputs, "inputs", "tx");
+    assertEntryList(this.outputs, "outputs", "tx");
     w.varInt(this.inputs.length);
-    for (const input of this.inputs) {
+    for (let i = 0; i < this.inputs.length; i++) {
+      const input = this.inputs[i];
+      assertTxInput(input, i, "tx");
       const op = input.previousOutPoint;
       if (!isBytes(op.hash)) {
         throw err("invalid-argument", "tx", `outpoint hash must be a Uint8Array, got ${typeName(op.hash)}`);
@@ -278,15 +323,20 @@ export class Transaction {
       w.bytes(op.hash).u32(op.index).u8(op.tree).u32(input.sequence);
     }
     w.varInt(this.outputs.length);
-    for (const out of this.outputs) {
+    for (let i = 0; i < this.outputs.length; i++) {
+      const out = this.outputs[i];
+      assertTxOutput(out, i, "tx");
       w.i64(out.value).u16(out.version).varBytes(out.pkScript);
     }
     w.u32(this.lockTime).u32(this.expiry);
   }
 
   private writeWitnessBody(w: Writer): void {
+    assertEntryList(this.inputs, "inputs", "tx");
     w.varInt(this.inputs.length);
-    for (const input of this.inputs) {
+    for (let i = 0; i < this.inputs.length; i++) {
+      const input = this.inputs[i];
+      assertTxInput(input, i, "tx");
       w.i64(input.valueIn)
         .u32(input.blockHeight)
         .u32(input.blockIndex)

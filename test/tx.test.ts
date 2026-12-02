@@ -372,6 +372,68 @@ describe("signature hash edge cases", () => {
       );
     }
   });
+
+  test("calcSignatureHash and the serializers reject an input or output entry that is not one", () => {
+    // The same public arrays, one level up: an entry can be anything a caller
+    // assigned, and so can the array. Reading a field off an entry that is not
+    // an object, or off an outpoint that is not there, used to escape as the
+    // engine's bare TypeError rather than a DcrError.
+    const AnyOneCanPayAll = SigHashType.All | SigHashType.AnyOneCanPay;
+    const badInputs = [undefined, null, 7, "input", {}, { previousOutPoint: null }, { previousOutPoint: 7 }];
+    for (const bad of badInputs) {
+      const { tx, subScript } = buildFixtureTx();
+      tx.inputs[0] = bad as never;
+      const what = `input ${JSON.stringify(bad)}`;
+      expect(errorCode(() => tx.serialize()), `serialize, ${what}`).toBe("invalid-argument");
+      expect(errorCode(() => tx.serializePrefix()), `serializePrefix, ${what}`).toBe("invalid-argument");
+      expect(errorCode(() => tx.serializeWitness()), `serializeWitness, ${what}`).toBe("invalid-argument");
+      expect(errorCode(() => tx.txid()), `txid, ${what}`).toBe("invalid-argument");
+      expect(errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0)), `sighash, ${what}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => calcSignatureHash(subScript, AnyOneCanPayAll, tx, 0)), `sighash acp, ${what}`).toBe(
+        "invalid-argument",
+      );
+    }
+    for (const bad of [undefined, null, 7, "output"]) {
+      const { tx, subScript } = buildFixtureTx();
+      tx.outputs[0] = bad as never;
+      const what = `output ${JSON.stringify(bad)}`;
+      expect(errorCode(() => tx.serialize()), `serialize, ${what}`).toBe("invalid-argument");
+      expect(errorCode(() => tx.txid()), `txid, ${what}`).toBe("invalid-argument");
+      for (const hashType of [SigHashType.All, SigHashType.Single]) {
+        expect(errorCode(() => calcSignatureHash(subScript, hashType, tx, 0)), `sighash ${hashType}, ${what}`).toBe(
+          "invalid-argument",
+        );
+      }
+    }
+    // A hole is an entry too: `length` counts it and iteration reads undefined.
+    {
+      const { tx, subScript } = buildFixtureTx();
+      tx.outputs.length = 3;
+      expect(errorCode(() => tx.serialize()), "sparse outputs").toBe("invalid-argument");
+      expect(errorCode(() => calcSignatureHash(subScript, SigHashType.All, tx, 0)), "sparse outputs").toBe(
+        "invalid-argument",
+      );
+    }
+    // And the arrays themselves, which the signature hash already checked and
+    // the serializers did not.
+    for (const bad of [undefined, null, "inputs", {}]) {
+      for (const field of ["inputs", "outputs"] as const) {
+        const { tx } = buildFixtureTx();
+        tx[field] = bad as never;
+        const what = `${field} = ${JSON.stringify(bad)}`;
+        expect(errorCode(() => tx.serialize()), `serialize, ${what}`).toBe("invalid-argument");
+        expect(errorCode(() => tx.txid()), `txid, ${what}`).toBe("invalid-argument");
+        if (field === "inputs") {
+          expect(errorCode(() => tx.serializeWitness()), `serializeWitness, ${what}`).toBe("invalid-argument");
+        }
+      }
+    }
+    // A well-formed transaction is untouched by any of it.
+    const { tx } = buildFixtureTx();
+    expect(bytesToHex(tx.serialize())).toBe(vectors.tx.serialized);
+  });
 });
 
 describe("cached prefix hash (the O(N^2) -> O(N) signing path)", () => {

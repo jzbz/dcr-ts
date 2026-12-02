@@ -14,7 +14,7 @@ import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
 import { isBytes, shown, typeName, Writer } from "./bytes.js";
 import { scriptParses } from "./script.js";
-import { packVersion, type Transaction } from "./tx.js";
+import { assertTxInput, assertTxOutput, packVersion, type Transaction } from "./tx.js";
 
 export enum SigHashType {
   All = 0x01,
@@ -225,7 +225,11 @@ export function calcSignatureHash(
 
     pw.varInt(inputs.length);
     for (let i = 0; i < inputs.length; i++) {
-      const input = inputs[i]!;
+      const input = inputs[i];
+      // The same entry check the serializers make, so a hole or an input with
+      // no outpoint is refused here with a code too; `idx` under AnyOneCanPay,
+      // where the one-element list no longer carries the input's own position.
+      assertTxInput(input, anyoneCanPay ? idx : i, "sighash");
       const op = input.previousOutPoint;
       if (!isBytes(op.hash)) {
         throw err("invalid-argument", "sighash", `outpoint hash must be a Uint8Array, got ${typeName(op.hash)}`);
@@ -248,7 +252,8 @@ export function calcSignatureHash(
 
     pw.varInt(outputs.length);
     for (let i = 0; i < outputs.length; i++) {
-      const out = outputs[i]!;
+      const out = outputs[i];
+      assertTxOutput(out, i, "sighash");
       if (masked === SigHashType.Single && i !== idx) {
         // Cleared output: amount -1, empty script.
         pw.i64(-1n).u16(out.version).varInt(0);
