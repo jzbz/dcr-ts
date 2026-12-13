@@ -1,6 +1,6 @@
 {
   "name": "dcr-ts",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Decred (DCR) primitives for TypeScript: BLAKE-256, addresses, BIP32 HD keys, WIF, the transaction wire format, the Decred signature hash, and low-S ECDSA signing. Byte-exact with dcrd.",
   "type": "module",
   "license": "ISC",

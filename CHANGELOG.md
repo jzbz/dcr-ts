@@ -4,6 +4,64 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
+## 0.6.0 — 2026-12-13
+
+Adds `OP_RETURN` data-carrier helpers, external compact-signature P2PKH witness
+assembly (for threshold/MPC and hardware signers), and script-version-aware
+`PkScript` address extraction, alongside fail-closed boundary hardening and
+hot-path allocation reductions. Every new primitive is pinned against `dcrd`.
+
+### Added
+
+- **`OP_RETURN` (`STNullData`) helpers:** `OP.RETURN` (`0x6a`),
+  `MAX_DATA_CARRIER_SIZE` (`256`), `nullDataScript(data)`,
+  `isNullDataScript(script)`, and `extractNullData(script)`, matching `dcrd`'s
+  `stdscript.ProvablyPruneableScriptV0` and `stdscript.IsNullDataScriptV0`
+  (with one deliberate fail-closed divergence pinned in `dcrd-vectors.json`:
+  `OP_RETURN OP_RESERVED` `0x6a 0x50` is rejected because `OP_RESERVED` carries
+  no payload).
+- **External compact-signature P2PKH helpers:**
+  `compactSignatureToDer(compactSignature)` (validates 64-byte `r || s`,
+  normalizes high-S to low-S, and encodes canonical BIP-66 DER) and
+  `signatureScriptFromCompact(compactSignature, publicKey, hashType)` (assembles
+  and validates the canonical P2PKH `SignatureScript` for externally produced
+  secp256k1 signatures such as TSS/MPC).
+- **`addressFromPkScript(pkScript, network, scriptVersion)`:** Decodes all seven
+  single-address version-0 standard output script templates (`P2PKH`, `P2SH`,
+  and bare `P2PK` across ECDSA, Ed25519, and Schnorr) and returns `null` for
+  non-zero `scriptVersion` or non-standard scripts.
+
+### Changed
+
+- **Relaxed Node floor to `>=20.19.0`:** `package.json` and `package-lock.json`
+  now declare `"engines": { "node": ">=20.19.0" }`, matching `@noble/curves` and
+  `@noble/hashes` `2.4.0`. CI shares `.github/check-entry-points.sh` with the
+  release workflow and runs a dedicated Node `20.19.0` build and entry-point
+  check covering all 102 ESM and CJS exports.
+
+### Fixed & Hardened
+
+- **Input/output and sighash boundary guards:** Validate `Transaction` instances
+  upfront at sighash and signing entry points, enforce 32-byte outpoint hashes
+  in `calcSignatureHash` and serialization, reject non-object `addInput` options,
+  non-string txids in `outPointFromTxid`, malformed input/output entries,
+  sparse arrays in custom network prefixes, non-`Uint8Array` `derSignature`
+  arguments in `verifyHash`, and detached or out-of-bounds `Uint8Array` views
+  in `isBytes`.
+- **Safe serialization & error formatting:** Validate `Uint8Array` upfront in
+  `Writer.varBytes`, avoid writing `0xff` before rejecting out-of-range
+  `Writer.varInt` values, build the script before indexing `tx.inputs[idx]` in
+  `signP2PKHInput`, keep error messages well-formed on UTF-16 surrogates,
+  bounded on `BigInt`s, and escaped for C1 controls, line separators, network
+  names, and `Symbol.toStringTag`.
+- **Performance & vectors:** Avoid per-call allocations in `blake256` and
+  `Blake256.digest`, build sighash witness/final preimages directly without
+  `Writer`, cache parsed secp256k1 points in `ExtendedKey.fromSerialized`, skip
+  unused `sigHashPrefixAll` and derive each key's public key once per
+  `signP2PKHInputs` call, speed up Base58 encoding/decoding with byte shifts and
+  single-join assembly, and pin multi-byte sighash witness varints and
+  classifier divergences against `dcrd`.
+
 ## 0.5.0 — 2026-11-10
 
 A third automated review pass, by three reviewers working independently. Each
