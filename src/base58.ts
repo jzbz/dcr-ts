@@ -33,15 +33,18 @@ export function base58Encode(bytes: Uint8Array): string {
   while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
 
   let num = 0n;
-  for (const b of bytes) num = num * 256n + BigInt(b);
+  for (let i = zeros; i < bytes.length; i++) {
+    num = (num << 8n) | BigInt(bytes[i]!);
+  }
 
-  let out = "";
+  const digits: string[] = [];
   while (num > 0n) {
     const rem = num % BASE;
-    num = num / BASE;
-    out = ALPHABET[Number(rem)] + out;
+    num /= BASE;
+    digits.push(ALPHABET[Number(rem)]!);
   }
-  return "1".repeat(zeros) + out;
+  digits.reverse();
+  return "1".repeat(zeros) + digits.join("");
 }
 
 /**
@@ -107,13 +110,14 @@ export function base58Decode(str: string): Uint8Array {
   // Convert the big integer back to bytes (big-endian).
   const tail: number[] = [];
   while (num > 0n) {
-    tail.push(Number(num % 256n));
-    num = num / 256n;
+    tail.push(Number(num & 0xffn));
+    num >>= 8n;
   }
-  tail.reverse();
 
   const out = new Uint8Array(zeros + tail.length);
-  out.set(tail, zeros);
+  for (let i = 0; i < tail.length; i++) {
+    out[zeros + i] = tail[tail.length - 1 - i]!;
+  }
   return out;
 }
 

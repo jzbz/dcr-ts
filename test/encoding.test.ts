@@ -54,6 +54,21 @@ describe("base58", () => {
     const bad = good.slice(0, -1) + (good.at(-1) === "A" ? "B" : "A");
     expect(errorCode(() => checkDecode(bad))).toBe("bad-checksum");
   });
+
+  test("round-trips lengths 0..128 across leading zeros and high-bit bytes", () => {
+    for (let len = 0; len <= 128; len++) {
+      const zeros = new Uint8Array(len);
+      expect(base58Decode(base58Encode(zeros))).toEqual(zeros);
+
+      const ff = new Uint8Array(len).fill(0xff);
+      expect(base58Decode(base58Encode(ff))).toEqual(ff);
+
+      const leadZeros = Math.min(len, (len % 5) + 1);
+      const mixed = new Uint8Array(len);
+      for (let i = leadZeros; i < len; i++) mixed[i] = ((i * 131 + 0x80) & 0xff) || 1;
+      expect(base58Decode(base58Encode(mixed))).toEqual(mixed);
+    }
+  });
 });
 
 describe("networks", () => {
