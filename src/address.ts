@@ -9,9 +9,9 @@
  *
  * Supported kinds:
  * - pay-to-pubkey-hash (secp256k1 ECDSA) — the everyday `Ds…` address
+ * - pay-to-pubkey-hash (Ed25519 and secp256k1 Schnorr)
  * - pay-to-script-hash
- * - pay-to-pubkey-hash (Ed25519 and secp256k1 Schnorr) — recognised on decode
- * - pay-to-pubkey (secp256k1 ECDSA) — the `Dk…` full-pubkey address
+ * - pay-to-pubkey (secp256k1 ECDSA, Ed25519, and secp256k1 Schnorr) — the `Dk…` full-pubkey address
  */
 import { err } from "./errors.js";
 import { checkDecode, checkEncode, maxBase58Length } from "./base58.js";
