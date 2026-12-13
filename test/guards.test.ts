@@ -913,6 +913,63 @@ describe("typed errors", () => {
     expect(plain).toContain('"1é€"');
   });
 
+  test("surrogate pairs are never split, lone surrogates are escaped, and huge BigInts are clipped", () => {
+    // base58Decode indexed by UTF-16 code unit, turning a pasted supplementary
+    // character into its bare high surrogate, while shown sliced at code unit 32
+    // before iterating code points and left lone surrogates unescaped.
+    let base58Msg = "";
+    try {
+      decodeAddress("Ds🔑", networks.mainnet);
+    } catch (e) {
+      base58Msg = (e as DcrError).message;
+    }
+    expect(base58Msg).not.toMatch(/\p{Surrogate}/u);
+    expect(base58Msg).toContain('"🔑"');
+
+    let straddleMsg = "";
+    try {
+      dcrToAtoms("1".repeat(31) + "🔑");
+    } catch (e) {
+      straddleMsg = (e as DcrError).message;
+    }
+    expect(straddleMsg).not.toMatch(/\p{Surrogate}/u);
+    expect(straddleMsg).not.toContain("\\ud83d");
+    expect(straddleMsg).toContain(`"${"1".repeat(31)}"… (33 characters)`);
+
+    for (const [who, expected, fn] of [
+      ["high surrogate", "\\ud800", () => dcrToAtoms("1\ud800")],
+      ["low surrogate", "\\udfff", () => dcrToAtoms("1\udfff")],
+      ["base58 lone surrogate", "\\ud83d", () => base58Decode("Ds\ud83d")],
+    ] as const) {
+      let msg = "";
+      try {
+        fn();
+      } catch (e) {
+        msg = (e as DcrError).message;
+      }
+      expect(msg, who).not.toMatch(/\p{Surrogate}/u);
+      expect(msg, who).toContain(expected);
+    }
+
+    // Oversized BigInts stay bounded like oversized strings; short ones stay bare.
+    let hugeBigMsg = "";
+    try {
+      hardened((10n ** 500n) as unknown as number);
+    } catch (e) {
+      hugeBigMsg = (e as DcrError).message;
+    }
+    expect(hugeBigMsg.length).toBeLessThan(200);
+    expect(hugeBigMsg).toContain("… (501 characters)");
+
+    let smallBigMsg = "";
+    try {
+      hardened(42n as unknown as number);
+    } catch (e) {
+      smallBigMsg = (e as DcrError).message;
+    }
+    expect(smallBigMsg).toContain("got 42");
+  });
+
   test("an object's own Symbol.toStringTag cannot write the message", () => {
     // The third way in, after a string echoed as-is and an object's `toString`:
     // a rejected value is named through `Object.prototype.toString`, which reads

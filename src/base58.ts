@@ -97,7 +97,10 @@ export function base58Decode(str: string): Uint8Array {
     // definition, and a newline or an ESC embedded verbatim in the message
     // splits a log line or starts a terminal escape sequence in whatever renders
     // it. Escaped, it still says exactly which character it was.
-    if (val === 255) throw err("invalid-base58", "base58Decode", `invalid character ${shown(str[i])} at index ${i}`);
+    if (val === 255) {
+      const ch = String.fromCodePoint(str.codePointAt(i)!);
+      throw err("invalid-base58", "base58Decode", `invalid character ${shown(ch)} at index ${i}`);
+    }
     num = num * BASE + BigInt(val);
   }
 

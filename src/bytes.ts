@@ -165,24 +165,42 @@ const MAX_SHOWN_LENGTH = 32;
  */
 export function shown(v: unknown): string {
   if (typeof v === "string") {
-    const head = v.length > MAX_SHOWN_LENGTH ? v.slice(0, MAX_SHOWN_LENGTH) : v;
+    let cut = MAX_SHOWN_LENGTH;
+    if (v.length > cut) {
+      const hi = v.charCodeAt(cut - 1);
+      const lo = v.charCodeAt(cut);
+      if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) cut--;
+    }
+    const head = v.length > cut ? v.slice(0, cut) : v;
     let out = "";
     for (const ch of head) {
       const c = ch.codePointAt(0)!;
-      // Every control, not only the ASCII ones. U+007F to U+009F is DEL and
-      // the C1 set, where U+009B is a one-character CSI and U+0085 a next-line;
-      // U+2028 and U+2029 end a line wherever Unicode line breaks are honoured.
-      const control = c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+      // Every control, not only the ASCII ones, plus unpaired UTF-16 surrogates.
+      // U+007F to U+009F is DEL and the C1 set, where U+009B is a one-character
+      // CSI and U+0085 a next-line; U+2028 and U+2029 end a line wherever
+      // Unicode line breaks are honoured; U+D800 to U+DFFF keeps messages
+      // well-formed UTF-16 when a lone surrogate is rejected.
+      const control =
+        c < 0x20 ||
+        (c >= 0x7f && c <= 0x9f) ||
+        (c >= 0xd800 && c <= 0xdfff) ||
+        c === 0x2028 ||
+        c === 0x2029;
       out += control ? `\\u${c.toString(16).padStart(4, "0")}` : ch;
     }
-    const clipped = v.length > MAX_SHOWN_LENGTH ? `… (${v.length} characters)` : "";
+    const clipped = v.length > cut ? `… (${v.length} characters)` : "";
     return `"${out}"${clipped}`;
+  }
+  if (typeof v === "bigint") {
+    const s = String(v);
+    return s.length > MAX_SHOWN_LENGTH
+      ? `${s.slice(0, MAX_SHOWN_LENGTH)}… (${s.length} characters)`
+      : s;
   }
   // Numbers keep rendering exactly as they did, so no message with a length or
   // an index in it moves.
   if (
     typeof v === "number" ||
-    typeof v === "bigint" ||
     typeof v === "boolean" ||
     v === null ||
     v === undefined
