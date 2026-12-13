@@ -327,7 +327,7 @@ export function signP2PKHInput(
   compressed = true,
 ): Transaction {
   assertTransaction(tx, "signP2PKHInput");
-  tx.inputs[idx]!.signatureScript = signatureScript(
+  const script = signatureScript(
     tx,
     idx,
     subScript,
@@ -335,6 +335,7 @@ export function signP2PKHInput(
     privateKey,
     compressed,
   );
+  tx.inputs[idx]!.signatureScript = script;
   return tx;
 }
 

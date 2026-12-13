@@ -830,6 +830,7 @@ describe("typed errors", () => {
       ["addInput tree", () => oneInputTx().addInput({ hash: new Uint8Array(32), index: 0, tree: hostile as unknown as number }), true],
       ["calcSignatureHash hash type", () => calcSignatureHash(subScript, hostile as unknown as number, oneInputTx(), 0), true],
       ["calcSignatureHash index", () => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), hostile as unknown as number), true],
+      ["signP2PKHInput index", () => signP2PKHInput(oneInputTx(), hostile as unknown as number, subScript, priv), true],
       ["signP2PKHInputs duplicate object idx", () => signP2PKHInputs(oneInputTx(), [{ idx: hostile as unknown as number, subScript, privateKey: priv }, { idx: hostile as unknown as number, subScript, privateKey: priv }]), true],
       ["signP2PKHInputs duplicate string idx", () => signP2PKHInputs(oneInputTx(), [{ idx: INJ as unknown as number, subScript, privateKey: priv }, { idx: INJ as unknown as number, subScript, privateKey: priv }]), false],
       ["signP2PKHInputs duplicate symbol idx", () => { const sym = Symbol("x") as unknown as number; return signP2PKHInputs(oneInputTx(), [{ idx: sym, subScript, privateKey: priv }, { idx: sym, subScript, privateKey: priv }]); }, true],
@@ -2257,6 +2258,37 @@ describe("the boundaries that still read a foreign argument before proving it", 
         errorCode(() => signP2PKHInputs(tx, [])),
         `signP2PKHInputs ${name}`,
       ).toBe("invalid-argument");
+    }
+  });
+
+  test("signP2PKHInput proves idx through signatureScript before indexing tx.inputs", () => {
+    // Indexing tx.inputs[idx] on the assignment left-hand side ran ToPropertyKey
+    // before signatureScript checked Number.isInteger(idx): Object.create(null)
+    // escaped as a bare engine TypeError, and an object's toString/valueOf ran.
+    expect(
+      errorCode(() => signP2PKHInput(oneInputTx(), Object.create(null) as number, subScript, priv)),
+    ).toBe("not-an-integer");
+
+    let coerced = false;
+    const spyIdx = {
+      toString(): string {
+        coerced = true;
+        return "0";
+      },
+      valueOf(): number {
+        coerced = true;
+        return 0;
+      },
+    };
+    expect(
+      errorCode(() => signP2PKHInput(oneInputTx(), spyIdx as unknown as number, subScript, priv)),
+    ).toBe("not-an-integer");
+    expect(coerced).toBe(false);
+
+    for (const badIdx of [-1, 1, 99]) {
+      expect(errorCode(() => signP2PKHInput(oneInputTx(), badIdx, subScript, priv))).toBe(
+        "out-of-range",
+      );
     }
   });
 
