@@ -85,6 +85,13 @@ export function verifyHash(
   // but inside the `try` below, where it would turn into a quiet `false`. Thrown
   // rather than returned as `false` for the same reason the hash is: a
   // wrong-typed key is a caller bug, not a failed verification.
+  if (!isBytes(derSignature)) {
+    throw err(
+      "invalid-argument",
+      "verifyHash",
+      `signature must be a Uint8Array, got ${typeName(derSignature)}`,
+    );
+  }
   if (!isBytes(publicKey)) {
     throw err("invalid-argument", "verifyHash", `public key must be a Uint8Array, got ${typeName(publicKey)}`);
   }

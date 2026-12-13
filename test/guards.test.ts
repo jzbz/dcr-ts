@@ -1907,6 +1907,18 @@ describe("everything thrown is still a DcrError, including from the new guards",
         .toBe("invalid-argument");
       expect(isValidPublicKey(v as Uint8Array), `isValidPublicKey ${name}`).toBe(false);
     }
+    for (const [name, v] of [
+      ["hex string of that signature", bytesToHex(sig)],
+      ["null", null],
+      ["undefined", undefined],
+      ["Array<number>", Array.from(sig)],
+      ["array-like", { length: sig.length }],
+    ] as Array<[string, unknown]>) {
+      expect(
+        errorCode(() => verifyHash(h, v as Uint8Array, pub)),
+        `verifyHash derSignature ${name}`,
+      ).toBe("invalid-argument");
+    }
   });
 });
 
