@@ -19,6 +19,7 @@ import {
 } from "@scure/bip39";
 import { networks } from "../src/networks.js";
 import {
+  addressFromScript,
   addressToScript,
   pubKeyAddress,
   pubKeyEd25519Address,
@@ -2207,5 +2208,77 @@ describe("the boundaries that still read a foreign argument before proving it", 
     // Omitting opts or passing undefined still applies the documented defaults.
     expect(() => new Transaction().addInput(outPoint)).not.toThrow();
     expect(() => new Transaction().addInput(outPoint, undefined)).not.toThrow();
+  });
+
+  test("detached and out-of-bounds Uint8Array views are not bytes", () => {
+    const ab = new ArrayBuffer(32);
+    const detached = new Uint8Array(ab).fill(7);
+    structuredClone(ab, { transfer: [ab] });
+
+    const bufAb = new ArrayBuffer(32);
+    const detachedBuf = Buffer.from(bufAb).fill(7);
+    structuredClone(bufAb, { transfer: [bufAb] });
+
+    const Resizable = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options: { maxByteLength: number },
+    ) => ArrayBuffer & { resize(newByteLength: number): void };
+    const rab = new Resizable(32, { maxByteLength: 64 });
+    const oob = new Uint8Array(rab, 16, 16).fill(7);
+    const inBounds = new Uint8Array(rab, 0, 4).fill(9);
+    rab.resize(8);
+
+    for (const [name, v] of [
+      ["detached Uint8Array", detached],
+      ["detached Buffer", detachedBuf],
+      ["shrunk ResizableArrayBuffer view", oob],
+    ] as const) {
+      expect(isBytes(v), name).toBe(false);
+      expect(isValidPrivateKey(v), `isValidPrivateKey ${name}`).toBe(false);
+      expect(isValidPublicKey(v), `isValidPublicKey ${name}`).toBe(false);
+      expect(scriptParses(v), `scriptParses ${name}`).toBe(false);
+
+      expect(
+        errorCode(() => addressFromScript(v, networks.mainnet)),
+        `addressFromScript ${name}`,
+      ).toBe("invalid-argument");
+      expect(errorCode(() => blake256(v)), `blake256 ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => hash160(v)), `hash160 ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => new Reader(v)), `Reader ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => Transaction.fromBytes(v)), `Transaction.fromBytes ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => copyOf(v, 0, 0)), `copyOf ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => new Writer().bytes(v)), `Writer.bytes ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => new Writer().varBytes(v)), `Writer.varBytes ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => base58Encode(v)), `base58Encode ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => checkEncode(v)), `checkEncode ${name}`).toBe("invalid-argument");
+      expect(errorCode(() => pushData(v)), `pushData ${name}`).toBe("invalid-argument");
+      expect(
+        errorCode(() => calcSignatureHash(v, SigHashType.All, oneInputTx(), 0)),
+        `calcSignatureHash subScript ${name}`,
+      ).toBe("malformed-script");
+      expect(
+        errorCode(() => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), 0, v)),
+        `calcSignatureHash cachedPrefix ${name}`,
+      ).toBe("invalid-argument");
+
+      let msg = "";
+      try {
+        copyOf(v, 0, 0);
+      } catch (e) {
+        msg = (e as DcrError).message;
+      }
+      expect(msg, `message ${name}`).toContain("got detached uint8array");
+    }
+
+    // Live views over resizable and shared buffers remain accepted.
+    expect(isBytes(inBounds)).toBe(true);
+    expect(blake256(inBounds)).toEqual(blake256(new Uint8Array(4).fill(9)));
+    const shared = new Uint8Array(new SharedArrayBuffer(4)).fill(5);
+    expect(isBytes(shared)).toBe(true);
+    expect(blake256(shared)).toEqual(blake256(new Uint8Array(4).fill(5)));
   });
 });

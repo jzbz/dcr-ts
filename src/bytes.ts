@@ -46,11 +46,31 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
   return out;
 }
 
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as {
+  at(index: number): number | bigint | undefined;
+};
+
 /** `%TypedArray%.prototype[Symbol.toStringTag]`; see {@link isBytes}. */
 const typedArrayTag = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  typedArrayProto,
   Symbol.toStringTag,
 )!.get! as (this: unknown) => string | undefined;
+
+/**
+ * `%TypedArray%.prototype.at`; runs `ValidateTypedArray` without reading an
+ * element when called at `Infinity`, rejecting views whose `ArrayBuffer` has
+ * been detached or shrunk out of bounds.
+ */
+const typedArrayAt = typedArrayProto.at;
+
+function isLiveTypedArray(v: unknown): boolean {
+  try {
+    typedArrayAt.call(v, Infinity);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * True when `v` is really a byte array.
@@ -75,9 +95,16 @@ const typedArrayTag = Object.getOwnPropertyDescriptor(
  * escaped as its bare `TypeError`. The getter answers from the value's internal
  * slot, which an ordinary property cannot shadow, and gives `undefined` for
  * anything that is not a typed array, including a `Proxy` around one.
+ *
+ * The tag getter does not check the backing buffer, so a `Uint8Array` whose
+ * `ArrayBuffer` has been transferred (`structuredClone` / `postMessage`) or
+ * shrunk past the view (`ResizableArrayBuffer.prototype.resize`) still reports
+ * `"Uint8Array"` while reading zero length on loop-only callers and throwing a
+ * bare `TypeError` on `DataView` or `.subarray()`. `ValidateTypedArray` via
+ * `typedArrayAt` refuses both.
  */
 export function isBytes(v: unknown): v is Uint8Array {
-  return typedArrayTag.call(v) === "Uint8Array";
+  return typedArrayTag.call(v) === "Uint8Array" && isLiveTypedArray(v);
 }
 
 /**
@@ -96,6 +123,10 @@ const TYPE_NAME = /^[A-Za-z](?:[ .-]?[A-Za-z0-9]){0,31}$/;
  * module low enough in the import graph for all of them to reach.
  */
 export function typeName(v: unknown): string {
+  const taTag = typedArrayTag.call(v);
+  if (taTag !== undefined && !isLiveTypedArray(v)) {
+    return `detached ${taTag.toLowerCase()}`;
+  }
   // `Object.prototype.toString` builds its answer from the value's own
   // `Symbol.toStringTag` — a data property, an inherited one or an accessor —
   // so on its own this let an object write the message after all: newlines, an
