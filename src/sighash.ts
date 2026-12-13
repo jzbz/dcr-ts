@@ -117,11 +117,12 @@ export function assertTransaction(tx: unknown, who: string): asserts tx is Trans
  * exactly `tx.hash()`, and passing it to {@link calcSignatureHash} as
  * `cachedPrefix` removes the dominant per-input cost when signing.
  *
- * It does **not** make signing linear. The witness half still walks every input
- * on each call (one varint apiece), so signing N inputs stays O(N²) — but the
- * prefix half is the expensive one, since it re-serializes every outpoint and
- * every output script, so the constant drops several times over. README.md,
- * under "Signing several inputs", has the measured figures.
+ * It does **not** make signing linear. The witness preimage still spans one
+ * `0x00` empty-script varint byte per unsigned input and is hashed on each
+ * call, so signing N inputs stays O(N²) — but the prefix half is the expensive
+ * one, since it re-serializes every outpoint and every output script, so the
+ * constant drops several times over. README.md, under "Signing several inputs",
+ * has the measured figures.
  *
  * This is what dcrd's `cachedPrefix` parameter exists for.
  */

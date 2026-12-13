@@ -351,10 +351,11 @@ export interface P2PKHInputToSign {
  * `AnyOneCanPay` that half is input-independent, so it is computed once here and
  * reused, which is what dcrd's `cachedPrefix` parameter is for.
  *
- * This lowers the constant, not the exponent: the witness half still walks every
- * input per call, so signing stays O(N²). The gain on the hashing is large and
- * end to end it is small, because ECDSA dominates; README.md, under "Signing
- * several inputs", has the measured figures.
+ * This lowers the constant, not the exponent: the witness preimage still spans
+ * one `0x00` empty-script varint byte per unsigned input and is hashed per
+ * call, so signing stays O(N²). The gain on the hashing is large and end to end
+ * it is small, because ECDSA dominates; README.md, under "Signing several
+ * inputs", has the measured figures.
  *
  * The batch also derives each distinct private key's public key once, however
  * many entries carry that key. That is the larger saving when keys repeat —
