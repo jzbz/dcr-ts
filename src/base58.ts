@@ -107,18 +107,16 @@ export function base58Decode(str: string): Uint8Array {
     num = num * BASE + BigInt(val);
   }
 
-  // Convert the big integer back to bytes (big-endian).
-  const tail: number[] = [];
+  // Unpack the big integer directly backwards into a Uint8Array (big-endian),
+  // leaving `zeros` leading zero bytes in place with no intermediate JS array.
+  const maxTail = Math.ceil(((str.length - zeros) * 733) / 1000) + 1;
+  const scratch = new Uint8Array(zeros + maxTail);
+  let pos = scratch.length;
   while (num > 0n) {
-    tail.push(Number(num & 0xffn));
+    scratch[--pos] = Number(num & 0xffn);
     num >>= 8n;
   }
-
-  const out = new Uint8Array(zeros + tail.length);
-  for (let i = 0; i < tail.length; i++) {
-    out[zeros + i] = tail[tail.length - 1 - i]!;
-  }
-  return out;
+  return scratch.slice(pos - zeros);
 }
 
 /** base58check-encode: append the 4-byte double-BLAKE-256 checksum. */

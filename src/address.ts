@@ -21,10 +21,10 @@ import { isPrefixBytes, networks } from "./networks.js";
 import {
   classifyScript,
   OP,
-  payToPubKeyAltScript,
+  payToPubKeyAltScriptUnchecked,
   payToPubKeyHashAltScript,
   payToPubKeyHashScript,
-  payToPubKeyScript,
+  payToPubKeyScriptUnchecked,
   payToScriptHashScript,
 } from "./script.js";
 import { copyOf, isBytes, shown, typeName } from "./bytes.js";
@@ -279,13 +279,16 @@ export function pubKeyHashSchnorrAddress(hash: Uint8Array, network: Network): st
 // signature type (0 for ECDSA) with the high bit set when the key's Y is odd.
 const SIG_TYPE_ODD_FLAG = 0x80;
 
-function encodePubKeyData(compressedPubKey: Uint8Array): Uint8Array {
-  assertCompressedPubKey(compressedPubKey, "pubKeyAddress");
-  const prefix = compressedPubKey[0]!;
+function encodeSecp256k1PubKeyPayload(compressedPubKey: Uint8Array, sigType: number): Uint8Array {
   const data = new Uint8Array(33);
-  data[0] = SignatureTypeEcdsa | (prefix === 0x03 ? SIG_TYPE_ODD_FLAG : 0);
+  data[0] = sigType | (compressedPubKey[0] === 0x03 ? SIG_TYPE_ODD_FLAG : 0);
   data.set(compressedPubKey.subarray(1), 1);
   return data;
+}
+
+function encodePubKeyData(compressedPubKey: Uint8Array): Uint8Array {
+  assertCompressedPubKey(compressedPubKey, "pubKeyAddress");
+  return encodeSecp256k1PubKeyPayload(compressedPubKey, SignatureTypeEcdsa);
 }
 
 /**
@@ -370,10 +373,12 @@ export function pubKeyEd25519Address(pubKey: Uint8Array, network: Network): stri
 /** Encode a compressed public key as a pay-to-pubkey (secp256k1 Schnorr) address. */
 export function pubKeySchnorrAddress(compressedPubKey: Uint8Array, network: Network): string {
   assertCompressedPubKey(compressedPubKey, "pubKeySchnorrAddress");
-  const data = new Uint8Array(33);
-  data[0] = SignatureTypeSchnorr | (compressedPubKey[0] === 0x03 ? SIG_TYPE_ODD_FLAG : 0);
-  data.set(compressedPubKey.subarray(1), 1);
-  return encode(network, "pubKeyAddrId", data, "pubKeySchnorrAddress");
+  return encode(
+    network,
+    "pubKeyAddrId",
+    encodeSecp256k1PubKeyPayload(compressedPubKey, SignatureTypeSchnorr),
+    "pubKeySchnorrAddress",
+  );
 }
 
 /**
@@ -523,11 +528,11 @@ export function addressToScript(address: string, network: Network): Uint8Array {
     case "scripthash":
       return payToScriptHashScript(d.hash);
     case "pubkey-ecdsa":
-      return payToPubKeyScript(d.pubKey);
+      return payToPubKeyScriptUnchecked(d.pubKey);
     case "pubkey-ed25519":
-      return payToPubKeyAltScript(d.pubKey, 1);
+      return payToPubKeyAltScriptUnchecked(d.pubKey, 1);
     case "pubkey-schnorr":
-      return payToPubKeyAltScript(d.pubKey, 2);
+      return payToPubKeyAltScriptUnchecked(d.pubKey, 2);
   }
 }
 
@@ -615,7 +620,14 @@ export function addressFromPkScript(
     pkScript[34] === OP.CHECKSIG
   ) {
     const pubKey = pkScript.subarray(1, 34);
-    return isValidPublicKey(pubKey) ? pubKeyAddress(pubKey, network) : null;
+    return isValidPublicKey(pubKey)
+      ? encode(
+          network,
+          "pubKeyAddrId",
+          encodeSecp256k1PubKeyPayload(pubKey, SignatureTypeEcdsa),
+          "addressFromPkScript",
+        )
+      : null;
   }
 
   // Bare P2PK (Ed25519): OP_DATA_32 <32B pubkey> OP_1 OP_CHECKSIGALT.
@@ -626,7 +638,11 @@ export function addressFromPkScript(
     pkScript[34] === OP.CHECKSIGALT
   ) {
     const pubKey = pkScript.subarray(1, 33);
-    return isValidEd25519PublicKey(pubKey) ? pubKeyEd25519Address(pubKey, network) : null;
+    if (!isValidEd25519PublicKey(pubKey)) return null;
+    const payload = new Uint8Array(33);
+    payload[0] = SignatureTypeEd25519;
+    payload.set(pubKey, 1);
+    return encode(network, "pubKeyAddrId", payload, "addressFromPkScript");
   }
 
   // Bare P2PK (secp256k1 Schnorr): OP_DATA_33 <33B pubkey> OP_2 OP_CHECKSIGALT.
@@ -638,7 +654,14 @@ export function addressFromPkScript(
     pkScript[35] === OP.CHECKSIGALT
   ) {
     const pubKey = pkScript.subarray(1, 34);
-    return isValidPublicKey(pubKey) ? pubKeySchnorrAddress(pubKey, network) : null;
+    return isValidPublicKey(pubKey)
+      ? encode(
+          network,
+          "pubKeyAddrId",
+          encodeSecp256k1PubKeyPayload(pubKey, SignatureTypeSchnorr),
+          "addressFromPkScript",
+        )
+      : null;
   }
 
   return null;

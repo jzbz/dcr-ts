@@ -18,8 +18,9 @@ Built from scratch using dcrd as the specification. ISC licensed.
 
 > **Not audited.** dcr-ts has had no independent security audit. Byte formats are
 > pinned to dcrd; that says nothing about memory handling, timing or logic bugs.
-> It also cannot erase secrets from memory, offers no constant-time guarantees, and
-> does no transaction-policy validation. Read [SECURITY.md](SECURITY.md) before
+> It also cannot erase secrets from memory (including immutable JS strings passed
+> as mnemonics, WIFs, extended keys, or hex), offers no constant-time guarantees,
+> and does no transaction-policy validation. Read [SECURITY.md](SECURITY.md) before
 > trusting it with funds.
 
 ## Design

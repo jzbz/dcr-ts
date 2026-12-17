@@ -34,15 +34,16 @@ export function copyOf(src: Uint8Array, off: number, n: number): Uint8Array {
       `offset and length must be non-negative integers, got ${shown(off)}, ${shown(n)}`,
     );
   }
-  if (off + n > src.length) {
+  const srcLen = typedArrayByteLength.call(src);
+  if (off + n > srcLen) {
     throw err(
       "out-of-range",
       "copyOf",
-      `reading ${n} bytes at ${off} overruns a ${src.length}-byte source`,
+      `reading ${n} bytes at ${off} overruns a ${srcLen}-byte source`,
     );
   }
   const out = new Uint8Array(n);
-  out.set(src.subarray(off, off + n));
+  out.set(new Uint8Array(typedArrayBuffer.call(src), typedArrayByteOffset.call(src) + off, n));
   return out;
 }
 
@@ -55,6 +56,32 @@ const typedArrayTag = Object.getOwnPropertyDescriptor(
   typedArrayProto,
   Symbol.toStringTag,
 )!.get! as (this: unknown) => string | undefined;
+
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "buffer",
+)!.get! as (this: Uint8Array) => ArrayBufferLike;
+
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "byteOffset",
+)!.get! as (this: Uint8Array) => number;
+
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "byteLength",
+)!.get! as (this: Uint8Array) => number;
+
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function hasShadowedTypedArrayProps(v: unknown): boolean {
+  return (
+    hasOwn.call(v, "buffer") ||
+    hasOwn.call(v, "byteOffset") ||
+    hasOwn.call(v, "byteLength") ||
+    hasOwn.call(v, "length")
+  );
+}
 
 /**
  * `%TypedArray%.prototype.at`; runs `ValidateTypedArray` without reading an
@@ -101,10 +128,16 @@ function isLiveTypedArray(v: unknown): boolean {
  * shrunk past the view (`ResizableArrayBuffer.prototype.resize`) still reports
  * `"Uint8Array"` while reading zero length on loop-only callers and throwing a
  * bare `TypeError` on `DataView` or `.subarray()`. `ValidateTypedArray` via
- * `typedArrayAt` refuses both.
+ * `typedArrayAt` refuses both. Own properties shadowing `buffer`, `byteOffset`,
+ * `byteLength` or `length` are also refused so a tampered instance cannot lie
+ * about its view bounds.
  */
 export function isBytes(v: unknown): v is Uint8Array {
-  return typedArrayTag.call(v) === "Uint8Array" && isLiveTypedArray(v);
+  return (
+    typedArrayTag.call(v) === "Uint8Array" &&
+    isLiveTypedArray(v) &&
+    !hasShadowedTypedArrayProps(v)
+  );
 }
 
 /**
@@ -293,9 +326,13 @@ export class Writer {
     // `set` coerces element by element, so an array-like of the right length
     // writes zeros — changing a txid or a sighash with nothing raised anywhere.
     if (!isBytes(b)) throw err("invalid-argument", "Writer.bytes", `value must be a Uint8Array, got ${typeName(b)}`);
-    this.ensure(b.length);
-    this.buf.set(b, this.len);
-    this.len += b.length;
+    const len = typedArrayByteLength.call(b);
+    this.ensure(len);
+    this.buf.set(
+      new Uint8Array(typedArrayBuffer.call(b), typedArrayByteOffset.call(b), len),
+      this.len,
+    );
+    this.len += len;
     return this;
   }
 
@@ -382,8 +419,12 @@ export class Reader {
     if (!isBytes(data)) {
       throw err("invalid-argument", "Reader", `data must be a Uint8Array, got ${typeName(data)}`);
     }
-    // Honour byteOffset/byteLength so a subarray-backed input reads correctly.
-    this.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    // Honour intrinsic byteOffset/byteLength so a subarray-backed input reads correctly.
+    this.view = new DataView(
+      typedArrayBuffer.call(data),
+      typedArrayByteOffset.call(data),
+      typedArrayByteLength.call(data),
+    );
   }
 
   get offset(): number {

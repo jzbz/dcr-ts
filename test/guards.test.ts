@@ -2381,5 +2381,24 @@ describe("the boundaries that still read a foreign argument before proving it", 
     const shared = new Uint8Array(new SharedArrayBuffer(4)).fill(5);
     expect(isBytes(shared)).toBe(true);
     expect(blake256(shared)).toEqual(blake256(new Uint8Array(4).fill(5)));
+
+    // Node Buffer (Uint8Array subclass without own shadowed view properties) stays accepted.
+    const nodeBuf = Buffer.from([1, 2, 3, 4]);
+    expect(isBytes(nodeBuf)).toBe(true);
+    expect(copyOf(nodeBuf, 1, 2)).toEqual(new Uint8Array([2, 3]));
+    expect(new Reader(nodeBuf).u32()).toBe(0x04030201);
+    expect(new Writer().bytes(nodeBuf).finish()).toEqual(new Uint8Array([1, 2, 3, 4]));
+
+    // Own properties shadowing TypedArray view getters are rejected.
+    for (const prop of ["buffer", "byteOffset", "byteLength", "length"] as const) {
+      const tampered = new Uint8Array([1, 2, 3, 4]);
+      Object.defineProperty(tampered, prop, {
+        value: prop === "buffer" ? new ArrayBuffer(16) : 16,
+      });
+      expect(isBytes(tampered), `shadowed ${prop}`).toBe(false);
+      expect(errorCode(() => copyOf(tampered, 0, 2)), `copyOf shadowed ${prop}`).toBe("invalid-argument");
+      expect(errorCode(() => new Reader(tampered)), `Reader shadowed ${prop}`).toBe("invalid-argument");
+      expect(errorCode(() => new Writer().bytes(tampered)), `Writer.bytes shadowed ${prop}`).toBe("invalid-argument");
+    }
   });
 });

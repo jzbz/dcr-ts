@@ -207,6 +207,15 @@ export function payToScriptHashScript(hash160: Uint8Array): Uint8Array {
   return out;
 }
 
+/** Internal post-validation builder used when the caller has already checked the point. */
+export function payToPubKeyScriptUnchecked(compressedPubKey: Uint8Array): Uint8Array {
+  const out = new Uint8Array(35);
+  out[0] = OP.DATA_33;
+  out.set(compressedPubKey, 1);
+  out[34] = OP.CHECKSIG;
+  return out;
+}
+
 /**
  * Build a bare P2PK script: `<33-byte compressed pubkey> OP_CHECKSIG`.
  *
@@ -217,10 +226,24 @@ export function payToScriptHashScript(hash160: Uint8Array): Uint8Array {
  */
 export function payToPubKeyScript(compressedPubKey: Uint8Array): Uint8Array {
   assertCompressedPubKey(compressedPubKey, "payToPubKey");
-  const out = new Uint8Array(35);
+  return payToPubKeyScriptUnchecked(compressedPubKey);
+}
+
+/** Internal post-validation builder for alternative-suite P2PK scripts. */
+export function payToPubKeyAltScriptUnchecked(pubKey: Uint8Array, sigType: 1 | 2): Uint8Array {
+  if (sigType === 1) {
+    const out = new Uint8Array(35);
+    out[0] = OP.DATA_32;
+    out.set(pubKey, 1);
+    out[33] = OP.OP_1;
+    out[34] = OP.CHECKSIGALT;
+    return out;
+  }
+  const out = new Uint8Array(36);
   out[0] = OP.DATA_33;
-  out.set(compressedPubKey, 1);
-  out[34] = OP.CHECKSIG;
+  out.set(pubKey, 1);
+  out[34] = OP.OP_2;
+  out[35] = OP.CHECKSIGALT;
   return out;
 }
 
@@ -240,21 +263,11 @@ export function payToPubKeyAltScript(pubKey: Uint8Array, sigType: 1 | 2): Uint8A
     // gets its own from `assertCompressedPubKey`; without it the Ed25519 arm is
     // the one payment builder that will hand back an unspendable output.
     assertEd25519PubKey(pubKey, "payToPubKeyAlt");
-    const out = new Uint8Array(35);
-    out[0] = OP.DATA_32;
-    out.set(pubKey, 1);
-    out[33] = OP.OP_1;
-    out[34] = OP.CHECKSIGALT;
-    return out;
+    return payToPubKeyAltScriptUnchecked(pubKey, 1);
   }
   if (sigType !== 2) throw err("unsupported-signature-type", "payToPubKeyAlt", `sigType must be 1 or 2, got ${shown(sigType)}`);
   assertCompressedPubKey(pubKey, "payToPubKeyAlt");
-  const out = new Uint8Array(36);
-  out[0] = OP.DATA_33;
-  out.set(pubKey, 1);
-  out[34] = OP.OP_2;
-  out[35] = OP.CHECKSIGALT;
-  return out;
+  return payToPubKeyAltScriptUnchecked(pubKey, 2);
 }
 
 /** True when `script` is a canonical version-0 P2PKH template. */
