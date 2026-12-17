@@ -288,6 +288,27 @@ describe("HD keys (BIP32, Decred serialization)", () => {
     expect(errorCode(() => key.derive(0))).toBe("max-depth");
   });
 
+  test("rejects unknown extended-key version and off-curve compressed pubkeys", () => {
+    const master = ExtendedKey.fromSeed(seed, networks.mainnet);
+
+    const unknownVersion = master.neuter().serialize();
+    unknownVersion.set([0xde, 0xad, 0xbe, 0xef], 0);
+    expect(errorCode(() => ExtendedKey.fromSerialized(unknownVersion))).toBe("unknown-version");
+    expect(errorCode(() => ExtendedKey.fromString(checkEncode(unknownVersion)))).toBe(
+      "unknown-version",
+    );
+
+    // x = 5 has no y on secp256k1 (5^3 + 7 = 132 is a quadratic non-residue mod p).
+    const offCurve = master.neuter().serialize();
+    offCurve[45] = 0x02;
+    offCurve.fill(0, 46, 78);
+    offCurve[77] = 5;
+    expect(errorCode(() => ExtendedKey.fromSerialized(offCurve))).toBe("invalid-public-key");
+    expect(errorCode(() => ExtendedKey.fromString(checkEncode(offCurve)))).toBe(
+      "invalid-public-key",
+    );
+  });
+
   test("depth, childNumber and fingerprint are tracked", () => {
     const master = ExtendedKey.fromSeed(seed, networks.mainnet);
     expect(master.depth).toBe(0);

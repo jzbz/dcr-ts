@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { blake256 as nobleBlake256 } from "@noble/hashes/blake1.js";
 import { blake256, Blake256, hash256, hash160 } from "../src/hash.js";
-import { bytesToHex, hexToBytes, nonEmpty, vectors } from "./helpers.js";
+import { bytesToHex, errorCode, hexToBytes, nonEmpty, vectors } from "./helpers.js";
 
 describe("blake256", () => {
   test("canonical empty-string vector", () => {
@@ -68,5 +68,14 @@ describe("blake256", () => {
     h.digest();
     expect(() => h.update(new Uint8Array([4]))).toThrow();
     expect(() => h.digest()).toThrow();
+  });
+
+  test("rejects non-Uint8Array inputs in Blake256.update", () => {
+    for (const bad of ["abc", [1, 2, 3], null, undefined, 42, new Uint16Array([1])]) {
+      const h = new Blake256();
+      expect(errorCode(() => h.update(bad as unknown as Uint8Array)), String(bad)).toBe(
+        "invalid-argument",
+      );
+    }
   });
 });

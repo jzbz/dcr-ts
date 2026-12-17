@@ -395,20 +395,22 @@ export class Transaction {
   /**
    * Parse a full (prefix ‖ witness) serialization.
    *
-   * The declared input and output counts are deliberately **not** capped, where
-   * dcrd's `decodePrefix` and `decodeWitness` reject anything above
-   * `maxTxInPerMessage` (780336) or `maxTxOutPerMessage` (3728271) — the counts
-   * that could fit a 32 MiB `MaxMessagePayload`. Those bounds exist because dcrd
-   * decodes from an `io.Reader` of unknown length and sizes `make([]TxIn, count)`
-   * from the count *before* reading an input; here the argument is a `Uint8Array`
-   * whose length is already the bound, and nothing is sized from a count —
-   * `Reader` checks every read against the bytes that remain, so an inflated
-   * count fails at the first short read having allocated nothing. The only
-   * observable difference is that a blob of ~43 MiB or larger declaring more than
-   * 780336 inputs parses here and does not in dcrd; such a transaction is neither
-   * relayable (over `MaxMessagePayload`) nor valid (mainnet `MaxTxSize` is 393216
-   * bytes, 115x smaller). On a *truncated* blob both reject, only with different
-   * errors: dcrd's `ErrTooManyTxs` against this library's `unexpected-end`.
+   * The declared input/output counts and per-script lengths are deliberately
+   * **not** capped, where dcrd's `decodePrefix`, `decodeWitness`, and
+   * `readScript` reject anything above `maxTxInPerMessage` (780336),
+   * `maxTxOutPerMessage` (3728271), or `MaxMessagePayload` (32 MiB per script).
+   * Those bounds exist because dcrd decodes from an `io.Reader` of unknown
+   * length and allocates from declared counts/lengths *before* reading; here
+   * the argument is a `Uint8Array` whose length is already the bound, and
+   * nothing is pre-allocated from a declared count or length — `Reader` checks
+   * every read against the bytes that remain, so an inflated count or length
+   * fails at the first short read having allocated nothing. Blobs that parse
+   * here and fail in dcrd include a script over 32 MiB or ~43 MiB+ declaring
+   * more than 780336 inputs; all are over `MaxMessagePayload` (32 MiB) and
+   * ~85x–115x mainnet `MaxTxSize` (393216 bytes) — neither relayable nor valid.
+   * On a *truncated* blob both reject, only with different errors: dcrd's
+   * `ErrTooManyTxs` / `ErrScriptTooLong` against this library's
+   * `unexpected-end`.
    *
    * Cost is still linear in `bytes.length`, so cap the size of untrusted input at
    * the call site. dcrd's count limits would not help with that: 32 MiB holds

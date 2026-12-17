@@ -35,14 +35,26 @@ function writeU32LE(buf: Uint8Array, off: number, v: number): void {
   buf[off + 3] = (v >>> 24) & 0xff;
 }
 
-/** Byte width of a compact-size varint for a JS array/buffer length (<= 2^32-1). */
-function varIntLen(n: number): number {
+/**
+ * Byte width of a compact-size varint for a non-negative safe integer,
+ * matching `Writer.varInt`.
+ *
+ * @internal
+ */
+export function varIntLen(n: number): number {
   if (n < 0xfd) return 1;
   if (n <= 0xffff) return 3;
-  return 5;
+  if (n <= 0xffffffff) return 5;
+  return 9;
 }
 
-function writeVarInt(buf: Uint8Array, off: number, n: number): number {
+/**
+ * Write a compact-size varint into `buf` at `off`, matching `Writer.varInt`
+ * across all four wire widths (1, 3, 5, and 9 bytes).
+ *
+ * @internal
+ */
+export function writeVarInt(buf: Uint8Array, off: number, n: number): number {
   if (n < 0xfd) {
     buf[off] = n;
     return off + 1;
@@ -53,9 +65,16 @@ function writeVarInt(buf: Uint8Array, off: number, n: number): number {
     buf[off + 2] = (n >>> 8) & 0xff;
     return off + 3;
   }
-  buf[off] = 0xfe;
-  writeU32LE(buf, off + 1, n);
-  return off + 5;
+  if (n <= 0xffffffff) {
+    buf[off] = 0xfe;
+    writeU32LE(buf, off + 1, n);
+    return off + 5;
+  }
+  const big = BigInt(n);
+  buf[off] = 0xff;
+  writeU32LE(buf, off + 1, Number(big & 0xffffffffn));
+  writeU32LE(buf, off + 5, Number((big >> 32n) & 0xffffffffn));
+  return off + 9;
 }
 
 /**

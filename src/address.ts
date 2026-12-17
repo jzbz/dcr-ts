@@ -19,7 +19,7 @@ import { hash160 } from "./hash.js";
 import type { Network } from "./networks.js";
 import { isPrefixBytes, networks } from "./networks.js";
 import {
-  classifyScript,
+  classifyScriptUnchecked,
   OP,
   payToPubKeyAltScriptUnchecked,
   payToPubKeyHashAltScript,
@@ -209,6 +209,19 @@ function networkLabel(name: string): string {
  * bare TypeError and an out-of-range prefix was wrapped into a byte rather than
  * refused (see `isPrefixBytes`).
  */
+function encodeValidated(
+  network: Network,
+  field: (typeof ADDRESS_PREFIX_FIELDS)[number],
+  payload: Uint8Array,
+): string {
+  const prefix = network[field];
+  const data = new Uint8Array(2 + payload.length);
+  data[0] = prefix[0];
+  data[1] = prefix[1];
+  data.set(payload, 2);
+  return checkEncode(data);
+}
+
 function encode(
   network: Network,
   field: (typeof ADDRESS_PREFIX_FIELDS)[number],
@@ -216,12 +229,7 @@ function encode(
   who: string,
 ): string {
   assertNetwork(network, who);
-  const prefix = network[field];
-  const data = new Uint8Array(2 + payload.length);
-  data[0] = prefix[0];
-  data[1] = prefix[1];
-  data.set(payload, 2);
-  return checkEncode(data);
+  return encodeValidated(network, field, payload);
 }
 
 /**
@@ -598,17 +606,17 @@ export function addressFromPkScript(
   }
   if (scriptVersion !== 0) return null;
 
-  const classified = classifyScript(pkScript);
+  const classified = classifyScriptUnchecked(pkScript);
   if (classified) {
     switch (classified.kind) {
       case "pubkeyhash-ecdsa":
-        return pubKeyHashAddress(classified.hash, network);
+        return encodeValidated(network, "pubKeyHashAddrId", classified.hash);
       case "pubkeyhash-ed25519":
-        return pubKeyHashEd25519Address(classified.hash, network);
+        return encodeValidated(network, "pubKeyHashEdwardsAddrId", classified.hash);
       case "pubkeyhash-schnorr":
-        return pubKeyHashSchnorrAddress(classified.hash, network);
+        return encodeValidated(network, "pubKeyHashSchnorrAddrId", classified.hash);
       case "scripthash":
-        return scriptHashAddress(classified.hash, network);
+        return encodeValidated(network, "scriptHashAddrId", classified.hash);
     }
   }
 
@@ -621,11 +629,10 @@ export function addressFromPkScript(
   ) {
     const pubKey = pkScript.subarray(1, 34);
     return isValidPublicKey(pubKey)
-      ? encode(
+      ? encodeValidated(
           network,
           "pubKeyAddrId",
           encodeSecp256k1PubKeyPayload(pubKey, SignatureTypeEcdsa),
-          "addressFromPkScript",
         )
       : null;
   }
@@ -642,7 +649,7 @@ export function addressFromPkScript(
     const payload = new Uint8Array(33);
     payload[0] = SignatureTypeEd25519;
     payload.set(pubKey, 1);
-    return encode(network, "pubKeyAddrId", payload, "addressFromPkScript");
+    return encodeValidated(network, "pubKeyAddrId", payload);
   }
 
   // Bare P2PK (secp256k1 Schnorr): OP_DATA_33 <33B pubkey> OP_2 OP_CHECKSIGALT.
@@ -655,11 +662,10 @@ export function addressFromPkScript(
   ) {
     const pubKey = pkScript.subarray(1, 34);
     return isValidPublicKey(pubKey)
-      ? encode(
+      ? encodeValidated(
           network,
           "pubKeyAddrId",
           encodeSecp256k1PubKeyPayload(pubKey, SignatureTypeSchnorr),
-          "addressFromPkScript",
         )
       : null;
   }

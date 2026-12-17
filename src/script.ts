@@ -13,7 +13,7 @@
  * says about it; SECURITY.md has the detail.
  */
 import { err } from "./errors.js";
-import { copyOf, isBytes, shown, typeName } from "./bytes.js";
+import { copyOf, copyOfUnchecked, isBytes, shown, typeName } from "./bytes.js";
 import { assertCompressedPubKey, assertEd25519PubKey } from "./keys.js";
 
 // The opcodes referenced by this library. Decred's opcode table matches
@@ -270,10 +270,8 @@ export function payToPubKeyAltScript(pubKey: Uint8Array, sigType: 1 | 2): Uint8A
   return payToPubKeyAltScriptUnchecked(pubKey, 2);
 }
 
-/** True when `script` is a canonical version-0 P2PKH template. */
-export function isPayToPubKeyHash(script: Uint8Array): boolean {
+function isPayToPubKeyHashUnchecked(script: Uint8Array): boolean {
   return (
-    isBytes(script) &&
     script.length === 25 &&
     script[0] === OP.DUP &&
     script[1] === OP.HASH160 &&
@@ -283,15 +281,23 @@ export function isPayToPubKeyHash(script: Uint8Array): boolean {
   );
 }
 
-/** True when `script` is a canonical version-0 P2SH template. */
-export function isPayToScriptHash(script: Uint8Array): boolean {
+function isPayToScriptHashUnchecked(script: Uint8Array): boolean {
   return (
-    isBytes(script) &&
     script.length === 23 &&
     script[0] === OP.HASH160 &&
     script[1] === OP.DATA_20 &&
     script[22] === OP.EQUAL
   );
+}
+
+/** True when `script` is a canonical version-0 P2PKH template. */
+export function isPayToPubKeyHash(script: Uint8Array): boolean {
+  return isBytes(script) && isPayToPubKeyHashUnchecked(script);
+}
+
+/** True when `script` is a canonical version-0 P2SH template. */
+export function isPayToScriptHash(script: Uint8Array): boolean {
+  return isBytes(script) && isPayToScriptHashUnchecked(script);
 }
 
 /**
@@ -302,8 +308,9 @@ export function isPayToScriptHash(script: Uint8Array): boolean {
  * hash will be encoded as the wrong address kind.
  */
 export function extractHash160(script: Uint8Array): Uint8Array | null {
-  if (isPayToPubKeyHash(script)) return copyOf(script, 3, 20);
-  if (isPayToScriptHash(script)) return copyOf(script, 2, 20);
+  if (!isBytes(script)) return null;
+  if (isPayToPubKeyHashUnchecked(script)) return copyOfUnchecked(script, 3, 20);
+  if (isPayToScriptHashUnchecked(script)) return copyOfUnchecked(script, 2, 20);
   return null;
 }
 
@@ -313,6 +320,39 @@ export type ScriptKind =
   | "pubkeyhash-ed25519"
   | "pubkeyhash-schnorr"
   | "scripthash";
+
+/**
+ * Unchecked variant of {@link classifyScript} for internal callers that have
+ * already validated `isBytes(script)`.
+ *
+ * @internal
+ */
+export function classifyScriptUnchecked(
+  script: Uint8Array,
+): { kind: ScriptKind; hash: Uint8Array } | null {
+  if (isPayToPubKeyHashUnchecked(script)) {
+    return { kind: "pubkeyhash-ecdsa", hash: copyOfUnchecked(script, 3, 20) };
+  }
+  if (isPayToScriptHashUnchecked(script)) {
+    return { kind: "scripthash", hash: copyOfUnchecked(script, 2, 20) };
+  }
+  if (
+    script.length === 26 &&
+    script[0] === OP.DUP &&
+    script[1] === OP.HASH160 &&
+    script[2] === OP.DATA_20 &&
+    script[23] === OP.EQUALVERIFY &&
+    script[25] === OP.CHECKSIGALT
+  ) {
+    if (script[24] === OP.OP_1) {
+      return { kind: "pubkeyhash-ed25519", hash: copyOfUnchecked(script, 3, 20) };
+    }
+    if (script[24] === OP.OP_2) {
+      return { kind: "pubkeyhash-schnorr", hash: copyOfUnchecked(script, 3, 20) };
+    }
+  }
+  return null;
+}
 
 /**
  * Classify a version-0 payment script and return its 20-byte hash.
@@ -326,24 +366,7 @@ export type ScriptKind =
  */
 export function classifyScript(script: Uint8Array): { kind: ScriptKind; hash: Uint8Array } | null {
   if (!isBytes(script)) return null;
-  if (isPayToPubKeyHash(script)) return { kind: "pubkeyhash-ecdsa", hash: copyOf(script, 3, 20) };
-  if (isPayToScriptHash(script)) return { kind: "scripthash", hash: copyOf(script, 2, 20) };
-  if (
-    script.length === 26 &&
-    script[0] === OP.DUP &&
-    script[1] === OP.HASH160 &&
-    script[2] === OP.DATA_20 &&
-    script[23] === OP.EQUALVERIFY &&
-    script[25] === OP.CHECKSIGALT
-  ) {
-    if (script[24] === OP.OP_1) {
-      return { kind: "pubkeyhash-ed25519", hash: copyOf(script, 3, 20) };
-    }
-    if (script[24] === OP.OP_2) {
-      return { kind: "pubkeyhash-schnorr", hash: copyOf(script, 3, 20) };
-    }
-  }
-  return null;
+  return classifyScriptUnchecked(script);
 }
 
 /**

@@ -11,7 +11,13 @@ import {
 } from "../src/tx.js";
 import { Reader, Writer } from "../src/bytes.js";
 import { blake256 } from "../src/hash.js";
-import { calcSignatureHash, sigHashPrefixAll, SigHashType } from "../src/sighash.js";
+import {
+  calcSignatureHash,
+  sigHashPrefixAll,
+  SigHashType,
+  varIntLen,
+  writeVarInt,
+} from "../src/sighash.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import {
   compactSignatureToDer,
@@ -271,6 +277,28 @@ describe("signature hash", () => {
         const h = calcSignatureHash(subScript, type, tx, idx);
         expect(bytesToHex(h), `in${idx} ${name}`).toBe(expected[name]!);
       }
+    }
+  });
+
+  test("sighash compact-size encoder matches Writer.varInt across all wire widths", () => {
+    const values = [
+      0,
+      1,
+      0xfc,
+      0xfd,
+      0xffff,
+      0x10000,
+      0xffffffff,
+      0x1_0000_0000,
+      0x1_2345_6789_abcd,
+      Number.MAX_SAFE_INTEGER,
+    ];
+    for (const n of values) {
+      const expected = new Writer().varInt(n).finish();
+      expect(varIntLen(n), `len(${n})`).toBe(expected.length);
+      const buf = new Uint8Array(varIntLen(n));
+      expect(writeVarInt(buf, 0, n), `written(${n})`).toBe(expected.length);
+      expect(bytesToHex(buf), `bytes(${n})`).toBe(bytesToHex(expected));
     }
   });
 });

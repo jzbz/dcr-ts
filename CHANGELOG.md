@@ -4,6 +4,38 @@ Notable changes per release. Dates are release dates.
 
 This library has **not** been independently audited. See [SECURITY.md](SECURITY.md).
 
+## 0.6.1 — 2026-12-16
+
+Hardens byte-array boundary guards, fixes compact-size encoding above `2^32 - 1`
+in the sighash encoder, eliminates redundant hot-path validation/decompression,
+pins exact runtime dependency versions, and aligns README/JSDoc divergence
+notes with `dcrd`.
+
+### Fixed & Hardened
+
+- **TypedArray guard hardening:** `isBytes`, `copyOf`, `Writer.bytes`, and
+  `Reader` now reject shadowed own `TypedArray` properties and read intrinsic
+  `buffer`/`byteOffset`/`byteLength` getters while preserving Node `Buffer`
+  support.
+- **Sighash compact-size u64 support:** `varIntLen` and `writeVarInt` now emit
+  the 9-byte `0xff` + `u64` form above `0xffffffff`, matching `Writer.varInt`
+  across all wire widths.
+- **Documentation & test coverage:** Updated `README.md` and
+  `Transaction.fromBytes` JSDoc to enumerate all accept/reject differences from
+  `dcrd` (including the missing 32 MiB per-script cap), and added tests for
+  unknown extended-key versions, off-curve xpub points, non-byte
+  `Blake256.update` inputs, and 9-byte sighash compact-size encoding.
+
+### Changed
+
+- **Hot-path performance:** Avoid double secp256k1 point decompression in bare
+  P2PK `addressFromPkScript`/`addressToScript`, avoid redundant `isBytes` and
+  `assertNetwork` checks across `Reader`, `classifyScript`, and
+  `addressFromPkScript`, use `TypedArray.set` for final partial blocks in
+  one-shot `blake256`, and unpack base58 directly into `Uint8Array`.
+- **Exact dependency pins:** Pinned `@noble/curves`, `@noble/hashes`, and
+  `@scure/bip39` to exact `"2.4.0"` in `package.json`.
+
 ## 0.6.0 — 2026-12-13
 
 Adds `OP_RETURN` data-carrier helpers, external compact-signature P2PKH witness

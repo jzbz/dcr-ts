@@ -370,7 +370,7 @@ export function blake256(data: Uint8Array): Uint8Array {
   }
   const rem = n - i;
   if (rem > 0) {
-    for (let j = 0; j < rem; j++) PAD[j] = data[i + j]!;
+    PAD.set(i === 0 ? data : data.subarray(i));
   }
   return finalize(H, PAD, rem, n);
 }

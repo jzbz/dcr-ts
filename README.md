@@ -254,9 +254,9 @@ make them disagree (`hd.leadingZero` in the fixture).
 Byte-exactness is the goal everywhere it is achievable, and every serialization
 this library produces is pinned against dcrd-generated vectors. But byte formats
 are not the whole contract: two implementations can agree on every byte they
-*emit* and still disagree on what they *accept*. Six accept/reject divergences
-are deliberate. Each one fails closed — this library rejects something dcrd
-takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
+*emit* and still disagree on what they *accept*. Several accept/reject
+divergences are deliberate. Most fail closed — this library rejects something
+dcrd's Go APIs accept — with one permissive exception in `Transaction.fromBytes`:
 
 - **An extended key whose version and key type disagree is refused.**
   `NewKeyFromString` decides private-vs-public from the key-data byte and treats
@@ -293,16 +293,30 @@ takes — so "accepted by dcr-ts" implies "accepted by dcrd", never the reverse.
   multi-signature script with a single valid key. It is the inverse of
   `addressToScript` and nothing wider, so every address it returns maps back to
   the script it was given.
-- **`Transaction.fromBytes` applies no input/output count caps.** This one is the
-  exception to the pattern above: it is *more* permissive than dcrd, which
-  rejects counts over `maxTxInPerMessage` (780336) or `maxTxOutPerMessage`
-  (3728271). Those bounds exist because dcrd decodes from an `io.Reader` of
-  unknown length and sizes `make([]TxIn, count)` from the count before reading
-  anything; here the argument is a `Uint8Array` whose length is already the bound,
-  and nothing is allocated from a declared count. The only blobs that parse here
-  and not there are ~43 MiB or larger, which is over `MaxMessagePayload` and 115x
-  mainnet's `MaxTxSize` — neither relayable nor valid. See `fromBytes` for the
-  caller-side sizing advice that does matter.
+- **`Transaction.fromBytes` accepts only full serializations and rejects
+  trailing bytes.** dcrd's `MsgTx.BtcDecode` accepts `NoWitness` and
+  `OnlyWitness` wire forms and `FromBytes` stops after the transaction without
+  checking for trailing bytes; `Transaction.fromBytes` requires
+  `TxSerializeType.Full` and throws `trailing-bytes` if anything remains.
+- **`ExtendedKey.derive` refuses derivation past depth 255.** dcrd wraps
+  `depth` modulo 256 (`uint8` overflow), whereas `ExtendedKey.derive` throws
+  `max-depth` once depth reaches 255.
+- **`calcSignatureHash` rejects out-of-range input indices for all hash types.**
+  dcrd tolerates an out-of-range input index for non-`AnyOneCanPay` hash types;
+  `calcSignatureHash` always validates `0 <= inputIndex < tx.inputs.length`.
+- **`Transaction.fromBytes` applies no input/output count or per-script length
+  caps.** This one is the exception to the fail-closed pattern above: it is
+  *more* permissive than dcrd, which rejects counts over `maxTxInPerMessage`
+  (780336) or `maxTxOutPerMessage` (3728271) and rejects scripts over
+  `MaxMessagePayload` (32 MiB) in `readScript`. Those bounds exist because dcrd
+  decodes from an `io.Reader` of unknown length and allocates from declared
+  counts and lengths before reading; here the argument is a `Uint8Array` whose
+  length is already the bound, and nothing is pre-allocated from a declared
+  count or length. Blobs that parse here and fail in dcrd include a script just
+  over 32 MiB or ~43 MiB+ of inputs (>780336) — all over `MaxMessagePayload`
+  (32 MiB) and ~85x–115x mainnet's `MaxTxSize` (393216 bytes), so neither
+  relayable nor valid. See `fromBytes` for the caller-side sizing advice that
+  does matter.
 
 One more divergence is worth naming because it is not a rejection at all:
 `ExtendedKey.fromString` takes **no network** and recognises all four, reporting
