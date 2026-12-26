@@ -13,7 +13,7 @@
  * says about it; SECURITY.md has the detail.
  */
 import { err } from "./errors.js";
-import { copyOf, copyOfUnchecked, isBytes, shown, typeName } from "./bytes.js";
+import { copyOfUnchecked, isBytes, shown, typeName } from "./bytes.js";
 import { assertCompressedPubKey, assertEd25519PubKey } from "./keys.js";
 
 // The opcodes referenced by this library. Decred's opcode table matches
@@ -106,19 +106,12 @@ export function pushData(data: Uint8Array): Uint8Array {
 }
 
 /**
- * True when `script` tokenizes cleanly as a version-0 script — i.e. every data
- * push declares a length that actually fits.
+ * Unchecked variant of {@link scriptParses} for internal callers that have
+ * already proven `isBytes(script)`.
  *
- * The equivalent of dcrd's `checkScriptParses`, which its exported
- * `CalcSignatureHash` runs before hashing. Signing against a script that does
- * not parse produces a signature over a message dcrd would refuse to compute,
- * so the resulting transaction can never be spent.
- *
- * This is a structural check only, not an execution one: it says nothing about
- * whether the opcodes are valid or the script would succeed.
+ * @internal
  */
-export function scriptParses(script: Uint8Array): boolean {
-  if (!isBytes(script)) return false;
+export function scriptParsesUnchecked(script: Uint8Array): boolean {
   let i = 0;
   while (i < script.length) {
     const op = script[i]!;
@@ -141,6 +134,22 @@ export function scriptParses(script: Uint8Array): boolean {
     }
   }
   return true;
+}
+
+/**
+ * True when `script` tokenizes cleanly as a version-0 script — i.e. every data
+ * push declares a length that actually fits.
+ *
+ * The equivalent of dcrd's `checkScriptParses`, which its exported
+ * `CalcSignatureHash` runs before hashing. Signing against a script that does
+ * not parse produces a signature over a message dcrd would refuse to compute,
+ * so the resulting transaction can never be spent.
+ *
+ * This is a structural check only, not an execution one: it says nothing about
+ * whether the opcodes are valid or the script would succeed.
+ */
+export function scriptParses(script: Uint8Array): boolean {
+  return isBytes(script) && scriptParsesUnchecked(script);
 }
 
 /**
@@ -397,6 +406,53 @@ export function nullDataScript(data: Uint8Array): Uint8Array {
 }
 
 /**
+ * Validate a standard version-0 `OP_RETURN` null-data script without allocating.
+ *
+ * Encodes the match into one integer:
+ * - `-1`: not a valid null-data script
+ * - `0`: empty payload (bare `OP_RETURN` or `OP_RETURN OP_0`)
+ * - `1`: single-byte `0x81` (`OP_RETURN OP_1NEGATE`)
+ * - `2..17`: single-byte `1..16` (`OP_RETURN OP_1..OP_16`)
+ * - `>= 0x20000`: `(offset << 16) | length` slice in `script`
+ */
+function matchNullData(script: Uint8Array): number {
+  if (!isBytes(script) || script.length < 1 || script[0] !== OP.RETURN) return -1;
+  if (script.length === 1) return 0;
+
+  const op = script[1]!;
+  if (op === OP.OP_0) {
+    return script.length === 2 ? 0 : -1;
+  }
+  if (op === OP.OP_1NEGATE) {
+    return script.length === 2 ? 1 : -1;
+  }
+  if (op >= OP.OP_1 && op <= OP.OP_16) {
+    return script.length === 2 ? op - 0x50 + 1 : -1;
+  }
+  if (op >= 0x01 && op <= 0x4b) {
+    if (script.length !== 2 + op) return -1;
+    // Matches dcrd's isCanonicalPushV0: a single byte 0..16 must use OP_0 or OP_1..OP_16.
+    if (op === 1 && script[2]! <= 16) return -1;
+    return (2 << 16) | op;
+  }
+  if (op === OP.PUSHDATA1) {
+    if (script.length < 3) return -1;
+    const len = script[2]!;
+    if (len < OP.PUSHDATA1 || script.length !== 3 + len) return -1;
+    return (3 << 16) | len;
+  }
+  if (op === OP.PUSHDATA2) {
+    if (script.length < 4) return -1;
+    const len = script[2]! | (script[3]! << 8);
+    if (len <= 0xff || len > MAX_DATA_CARRIER_SIZE || script.length !== 4 + len) return -1;
+    return (4 << 16) | len;
+  }
+  // OP_PUSHDATA4 (canonical only above 65535 > MAX_DATA_CARRIER_SIZE),
+  // OP_RESERVED (0x50), and every opcode above OP_16 are rejected.
+  return -1;
+}
+
+/**
  * Extract the payload from a standard version-0 `OP_RETURN` null-data script,
  * or `null` if the script is not one.
  *
@@ -412,40 +468,12 @@ export function nullDataScript(data: Uint8Array): Uint8Array {
  * extracted bytes.
  */
 export function extractNullData(script: Uint8Array): Uint8Array | null {
-  if (!isBytes(script) || script.length < 1 || script[0] !== OP.RETURN) return null;
-  if (script.length === 1) return new Uint8Array(0);
-
-  const op = script[1]!;
-  if (op === OP.OP_0) {
-    return script.length === 2 ? new Uint8Array(0) : null;
-  }
-  if (op === OP.OP_1NEGATE) {
-    return script.length === 2 ? Uint8Array.of(0x81) : null;
-  }
-  if (op >= OP.OP_1 && op <= OP.OP_16) {
-    return script.length === 2 ? Uint8Array.of(op - 0x50) : null;
-  }
-  if (op >= 0x01 && op <= 0x4b) {
-    if (script.length !== 2 + op) return null;
-    // Matches dcrd's isCanonicalPushV0: a single byte 0..16 must use OP_0 or OP_1..OP_16.
-    if (op === 1 && script[2]! <= 16) return null;
-    return copyOf(script, 2, op);
-  }
-  if (op === OP.PUSHDATA1) {
-    if (script.length < 3) return null;
-    const len = script[2]!;
-    if (len < OP.PUSHDATA1 || script.length !== 3 + len) return null;
-    return copyOf(script, 3, len);
-  }
-  if (op === OP.PUSHDATA2) {
-    if (script.length < 4) return null;
-    const len = script[2]! | (script[3]! << 8);
-    if (len <= 0xff || len > MAX_DATA_CARRIER_SIZE || script.length !== 4 + len) return null;
-    return copyOf(script, 4, len);
-  }
-  // OP_PUSHDATA4 (canonical only above 65535 > MAX_DATA_CARRIER_SIZE),
-  // OP_RESERVED (0x50), and every opcode above OP_16 are rejected.
-  return null;
+  const m = matchNullData(script);
+  if (m < 0) return null;
+  if (m === 0) return new Uint8Array(0);
+  if (m === 1) return Uint8Array.of(0x81);
+  if (m <= 17) return Uint8Array.of(m - 1);
+  return copyOfUnchecked(script, m >>> 16, m & 0xffff);
 }
 
 /**
@@ -455,5 +483,5 @@ export function extractNullData(script: Uint8Array): Uint8Array | null {
  * Equivalent to `extractNullData(script) !== null`.
  */
 export function isNullDataScript(script: Uint8Array): boolean {
-  return extractNullData(script) !== null;
+  return matchNullData(script) >= 0;
 }

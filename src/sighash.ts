@@ -12,8 +12,8 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { isBytes, shown, typeName, Writer } from "./bytes.js";
-import { scriptParses } from "./script.js";
+import { isBytes, shown, typeName, Writer, writerBytesView } from "./bytes.js";
+import { scriptParsesUnchecked } from "./script.js";
 import { assertTxInput, assertTxOutput, packVersion, type Transaction } from "./tx.js";
 
 export enum SigHashType {
@@ -193,10 +193,16 @@ export function calcSignatureHash(
   const masked = hashType & SIG_HASH_MASK;
   const anyoneCanPay = (hashType & SigHashType.AnyOneCanPay) !== 0;
 
+  // Prove subScript is really bytes before tokenizing, so a wrong-typed
+  // argument reports `invalid-argument` rather than `malformed-script` (matching
+  // cachedPrefix, outpoint hash, tx, and every other non-predicate entry point).
+  if (!isBytes(subScript)) {
+    throw err("invalid-argument", "sighash", `subScript must be a Uint8Array, got ${typeName(subScript)}`);
+  }
   // dcrd's exported CalcSignatureHash gates on checkScriptParses before hashing;
   // signing against a script that does not tokenize yields a signature over a
   // message dcrd would refuse to compute, i.e. an unspendable input.
-  if (!scriptParses(subScript)) {
+  if (!scriptParsesUnchecked(subScript)) {
     throw err("malformed-script", "sighash", "subScript does not tokenize (malformed data push)");
   }
   assertTransaction(tx, "sighash");
@@ -282,7 +288,7 @@ export function calcSignatureHash(
       }
     }
     pw.u32(tx.lockTime).u32(tx.expiry);
-    prefixHash = blake256(pw.finish());
+    prefixHash = blake256(writerBytesView(pw));
   }
 
   // ---- Witness hash ----

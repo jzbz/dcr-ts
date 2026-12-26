@@ -21,7 +21,7 @@ import {
   validateMnemonic as scureValidateMnemonic,
 } from "@scure/bip39";
 import { wordlist as english } from "@scure/bip39/wordlists/english.js";
-import { ExtendedKey } from "./hd.js";
+import { assertExtendedKeyNetwork, ExtendedKey } from "./hd.js";
 import type { Network } from "./networks.js";
 
 /** A BIP39 wordlist: 2048 distinct words. Defaults to English throughout this module. */
@@ -312,7 +312,9 @@ export function mnemonicToMasterKey(
   assertMnemonicString(mnemonic, "mnemonicToMasterKey");
   assertPassphrase(passphrase, "mnemonicToMasterKey");
   assertWordlist(wordlist, "mnemonicToMasterKey");
-  if (!validateMnemonic(mnemonic, wordlist)) {
+  // Call `@scure` directly now that `mnemonic` and `wordlist` are proven, so a
+  // non-frozen custom wordlist is not scanned a second time via `validateMnemonic`.
+  if (!scureValidateMnemonic(mnemonic, wordlist as string[])) {
     throw err(
       "invalid-mnemonic",
       "mnemonicToMasterKey",
@@ -320,5 +322,8 @@ export function mnemonicToMasterKey(
         "for a non-English phrase",
     );
   }
+  // Prove `network` before running 2,048 PBKDF2-HMAC-SHA512 iterations in
+  // `mnemonicToSeed`, while keeping `invalid-mnemonic` precedence unchanged.
+  assertExtendedKeyNetwork(network, "ExtendedKey.fromSeed");
   return ExtendedKey.fromSeed(mnemonicToSeed(mnemonic, passphrase), network);
 }

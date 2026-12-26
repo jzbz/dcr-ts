@@ -15,8 +15,18 @@ export const ATOMS_PER_COIN = 100_000_000n;
 export const COIN_DECIMALS = 8;
 
 /**
+ * Maximum trimmed length accepted by {@link dcrToAtoms}.
+ *
+ * A 64-character ceiling is far past any representable 64-bit atom amount
+ * (`2^63 - 1` atoms is 11 integer digits plus 8 fractional digits) while
+ * bounding untrusted input before the regex and `BigInt` decimal parse.
+ */
+const MAX_AMOUNT_LENGTH = 64;
+
+/**
  * Parse a decimal DCR string (e.g. "1.5", "-0.00000001") into atoms.
- * Accepts up to 8 fractional digits; more is an error.
+ * Accepts up to 8 fractional digits and at most 64 characters after trimming;
+ * more is an error.
  */
 export function dcrToAtoms(dcr: string): bigint {
   // Proven before `.trim()` is reached, so a non-string reports the amount code
@@ -25,6 +35,13 @@ export function dcrToAtoms(dcr: string): bigint {
     throw err("invalid-amount", "dcrToAtoms", `amount must be a string, got ${typeName(dcr)}`);
   }
   const s = dcr.trim();
+  if (s.length > MAX_AMOUNT_LENGTH) {
+    throw err(
+      "invalid-amount",
+      "dcrToAtoms",
+      `${s.length} characters exceeds the ${MAX_AMOUNT_LENGTH}-character maximum`,
+    );
+  }
   if (!/^-?\d+(\.\d+)?$/.test(s)) throw err("invalid-amount", "dcrToAtoms", `cannot parse ${shown(dcr)}`);
   const negative = s.startsWith("-");
   const body = negative ? s.slice(1) : s;

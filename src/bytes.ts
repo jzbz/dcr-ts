@@ -83,14 +83,65 @@ const typedArrayByteLength = Object.getOwnPropertyDescriptor(
 )!.get! as (this: Uint8Array) => number;
 
 const hasOwn = Object.prototype.hasOwnProperty;
+const fnToString = Function.prototype.toString;
+const bufferProto: object | null = typeof Buffer === "function" ? Buffer.prototype : null;
 
-function hasShadowedTypedArrayProps(v: unknown): boolean {
+const TYPED_ARRAY_VIEW_KEYS = [
+  "buffer",
+  "byteOffset",
+  "byteLength",
+  "length",
+  Symbol.toStringTag,
+] as const;
+
+const NATIVE_VIEW_GETTERS = new Map<string | symbol, string>(
+  TYPED_ARRAY_VIEW_KEYS.map((key) => [
+    key,
+    fnToString.call(Object.getOwnPropertyDescriptor(typedArrayProto, key)!.get!),
+  ]),
+);
+
+function hasOwnViewProp(v: unknown): boolean {
   return (
     hasOwn.call(v, "buffer") ||
     hasOwn.call(v, "byteOffset") ||
     hasOwn.call(v, "byteLength") ||
     hasOwn.call(v, "length")
   );
+}
+
+function isCrossRealmTypedArrayProto(o: object): boolean {
+  const parent = Object.getPrototypeOf(o) as object | null;
+  if (parent === null || Object.getPrototypeOf(parent) !== null) return false;
+  for (const key of TYPED_ARRAY_VIEW_KEYS) {
+    const desc = Object.getOwnPropertyDescriptor(o, key);
+    if (
+      desc === undefined ||
+      typeof desc.get !== "function" ||
+      desc.set !== undefined ||
+      fnToString.call(desc.get) !== NATIVE_VIEW_GETTERS.get(key)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasShadowedTypedArrayProps(v: unknown): boolean {
+  if (hasOwnViewProp(v)) return true;
+  const p0 = Object.getPrototypeOf(v) as object | null;
+  if (p0 === Uint8Array.prototype) return false;
+  if (bufferProto !== null && p0 === bufferProto && !hasOwnViewProp(p0)) return false;
+  for (
+    let cur: object | null = p0;
+    cur !== null && cur !== Uint8Array.prototype && cur !== typedArrayProto;
+    cur = Object.getPrototypeOf(cur) as object | null
+  ) {
+    if (hasOwnViewProp(cur)) {
+      return !isCrossRealmTypedArrayProto(cur);
+    }
+  }
+  return false;
 }
 
 /**
@@ -138,9 +189,9 @@ function isLiveTypedArray(v: unknown): boolean {
  * shrunk past the view (`ResizableArrayBuffer.prototype.resize`) still reports
  * `"Uint8Array"` while reading zero length on loop-only callers and throwing a
  * bare `TypeError` on `DataView` or `.subarray()`. `ValidateTypedArray` via
- * `typedArrayAt` refuses both. Own properties shadowing `buffer`, `byteOffset`,
- * `byteLength` or `length` are also refused so a tampered instance cannot lie
- * about its view bounds.
+ * `typedArrayAt` refuses both. Own or prototype-inherited properties shadowing
+ * `buffer`, `byteOffset`, `byteLength` or `length` are also refused so a
+ * tampered instance cannot lie about its view bounds.
  */
 export function isBytes(v: unknown): v is Uint8Array {
   return (
@@ -266,11 +317,17 @@ function checkUint(v: number, bits: number, who: string): void {
   }
 }
 
+let readWriterView!: (w: Writer) => Uint8Array;
+
 /** Growable little-endian byte writer. */
 export class Writer {
   private buf = new Uint8Array(256);
   private view = new DataView(this.buf.buffer);
   private len = 0;
+
+  static {
+    readWriterView = (w) => w.buf.subarray(0, w.len);
+  }
 
   private ensure(extra: number): void {
     if (this.len + extra <= this.buf.length) return;
@@ -332,11 +389,7 @@ export class Writer {
     return this;
   }
 
-  bytes(b: Uint8Array): this {
-    // `set` coerces element by element, so an array-like of the right length
-    // writes zeros — changing a txid or a sighash with nothing raised anywhere.
-    if (!isBytes(b)) throw err("invalid-argument", "Writer.bytes", `value must be a Uint8Array, got ${typeName(b)}`);
-    const len = typedArrayByteLength.call(b);
+  private writeBytesUnchecked(b: Uint8Array, len: number): this {
     this.ensure(len);
     this.buf.set(
       new Uint8Array(typedArrayBuffer.call(b), typedArrayByteOffset.call(b), len),
@@ -344,6 +397,13 @@ export class Writer {
     );
     this.len += len;
     return this;
+  }
+
+  bytes(b: Uint8Array): this {
+    // `set` coerces element by element, so an array-like of the right length
+    // writes zeros — changing a txid or a sighash with nothing raised anywhere.
+    if (!isBytes(b)) throw err("invalid-argument", "Writer.bytes", `value must be a Uint8Array, got ${typeName(b)}`);
+    return this.writeBytesUnchecked(b, typedArrayByteLength.call(b));
   }
 
   /** Compact-size varint. */
@@ -408,12 +468,23 @@ export class Writer {
     if (!isBytes(b)) {
       throw err("invalid-argument", "Writer.varBytes", `value must be a Uint8Array, got ${typeName(b)}`);
     }
-    return this.varInt(b.length).bytes(b);
+    const len = typedArrayByteLength.call(b);
+    return this.varInt(len).writeBytesUnchecked(b, len);
   }
 
   finish(): Uint8Array {
     return this.buf.slice(0, this.len);
   }
+}
+
+/**
+ * Return a non-copying view over `w`'s written bytes for synchronous internal
+ * consumers (such as one-shot hashing) that never retain or return the buffer.
+ *
+ * @internal
+ */
+export function writerBytesView(w: Writer): Uint8Array {
+  return readWriterView(w);
 }
 
 /** Little-endian byte reader. */
@@ -442,11 +513,12 @@ export class Reader {
   }
 
   get remaining(): number {
-    return this.data.length - this.off;
+    return typedArrayByteLength.call(this.data) - this.off;
   }
 
   private need(n: number): void {
-    if (this.off + n > this.data.length) throw err("unexpected-end", "Reader", `wanted ${n} more byte(s), ${this.data.length - this.off} remain`);
+    const len = typedArrayByteLength.call(this.data);
+    if (this.off + n > len) throw err("unexpected-end", "Reader", `wanted ${n} more byte(s), ${len - this.off} remain`);
   }
 
   u8(): number {

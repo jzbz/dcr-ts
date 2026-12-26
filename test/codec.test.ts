@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { Reader, Writer } from "../src/bytes.js";
+import vm from "node:vm";
+import { copyOf, isBytes, Reader, Writer } from "../src/bytes.js";
 import { DcrError } from "../src/errors.js";
 import { bytesToHex, hexToBytes, errorCode } from "./helpers.js";
 
@@ -273,5 +274,49 @@ describe("Reader bounds", () => {
     expect(view.byteOffset).toBe(4);
     expect(new Reader(view).u64()).toBe(0x0807060504030201n);
     expect(new Reader(view).i64()).toBe(0x0807060504030201n);
+  });
+
+  test("rejects prototype-shadowed TypedArray view properties while keeping Buffer, subclasses, and cross-realm Uint8Array", () => {
+    for (const prop of ["buffer", "byteOffset", "byteLength", "length"] as const) {
+      const inherited = new Uint8Array([1, 2, 3]);
+      const proto = Object.create(Uint8Array.prototype) as Record<string, unknown>;
+      Object.defineProperty(proto, prop, {
+        get: () => (prop === "buffer" ? new ArrayBuffer(0) : 0),
+      });
+      Object.setPrototypeOf(inherited, proto);
+      expect(isBytes(inherited), `proto-shadowed ${prop}`).toBe(false);
+      expect(errorCode(() => new Writer().varBytes(inherited)), `varBytes ${prop}`).toBe("invalid-argument");
+      expect(errorCode(() => new Reader(inherited)), `Reader ${prop}`).toBe("invalid-argument");
+      expect(errorCode(() => copyOf(inherited, 0, 1)), `copyOf ${prop}`).toBe("invalid-argument");
+    }
+
+    // Null-prototype and spoofed-TypedArray-prototype objects are also rejected.
+    const nullProto = new Uint8Array([1, 2, 3]);
+    Object.setPrototypeOf(nullProto, Object.assign(Object.create(null), { length: 0 }));
+    expect(isBytes(nullProto), "null-proto shadow").toBe(false);
+
+    const spoofed = new Uint8Array([1, 2, 3]);
+    Object.setPrototypeOf(spoofed, {
+      get buffer() { return new ArrayBuffer(0); },
+      get byteOffset() { return 0; },
+      get byteLength() { return 0; },
+      get length() { return 0; },
+      get [Symbol.toStringTag]() { return "Uint8Array"; },
+    });
+    expect(isBytes(spoofed), "spoofed TypedArray proto").toBe(false);
+
+    // Legitimate Buffer, clean subclass, and cross-realm Uint8Array remain accepted.
+    class CleanBytes extends Uint8Array {}
+    const sub = new CleanBytes([1, 2, 3]);
+    const crossRealm = vm.runInNewContext("new Uint8Array([1, 2, 3])") as Uint8Array;
+    for (const [name, v] of [
+      ["Buffer", Buffer.from([1, 2, 3])],
+      ["clean subclass", sub],
+      ["cross-realm Uint8Array", crossRealm],
+    ] as const) {
+      expect(isBytes(v), name).toBe(true);
+      expect(bytesToHex(new Writer().varBytes(v).finish()), `varBytes ${name}`).toBe("03010203");
+      expect(new Reader(v).remaining, `Reader ${name}`).toBe(3);
+    }
   });
 });

@@ -2360,7 +2360,7 @@ describe("the boundaries that still read a foreign argument before proving it", 
       expect(
         errorCode(() => calcSignatureHash(v, SigHashType.All, oneInputTx(), 0)),
         `calcSignatureHash subScript ${name}`,
-      ).toBe("malformed-script");
+      ).toBe("invalid-argument");
       expect(
         errorCode(() => calcSignatureHash(subScript, SigHashType.All, oneInputTx(), 0, v)),
         `calcSignatureHash cachedPrefix ${name}`,

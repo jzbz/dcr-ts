@@ -68,6 +68,35 @@ describe("base58", () => {
       for (let i = leadZeros; i < len; i++) mixed[i] = ((i * 131 + 0x80) & 0xff) || 1;
       expect(base58Decode(base58Encode(mixed))).toEqual(mixed);
     }
+
+    // Exercise exact 58^9 and 2^32 chunk boundaries and multi-chunk invalid indices.
+    const boundaryInts = [
+      0n,
+      1n,
+      0xffffffffn,
+      0x1_0000_0000n,
+      58n ** 9n - 1n,
+      58n ** 9n,
+      58n ** 9n + 1n,
+      58n ** 18n,
+    ];
+    for (const v of boundaryInts) {
+      let hex = v.toString(16);
+      if (hex.length % 2 !== 0) hex = "0" + hex;
+      const bytes = v === 0n ? new Uint8Array(0) : hexToBytes(hex);
+      const encoded = base58Encode(bytes);
+      expect(base58Decode(encoded), `boundary ${v}`).toEqual(bytes);
+    }
+    const base9Hex = (58n ** 9n).toString(16).padStart(14, "0");
+    expect(base58Encode(hexToBytes(base9Hex))).toBe("2111111111"); // 58^9
+    // Invalid character in a later 9-char chunk still reports its exact index.
+    let msg = "";
+    try {
+      base58Decode("1123456789ABCDEFGH0");
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("at index 18");
   });
 });
 

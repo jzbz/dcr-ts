@@ -12,7 +12,7 @@
  */
 import { err } from "./errors.js";
 import { blake256 } from "./hash.js";
-import { copyOf, isBytes, Reader, shown, typeName, Writer } from "./bytes.js";
+import { copyOf, isBytes, Reader, shown, typeName, Writer, writerBytesView } from "./bytes.js";
 
 /** Transaction serialization selectors (encoded in the version word). */
 export enum TxSerializeType {
@@ -371,7 +371,10 @@ export class Transaction {
 
   /** Raw 32-byte prefix hash (internal byte order). */
   hash(): Uint8Array {
-    return blake256(this.serializePrefix());
+    const w = new Writer();
+    this.writeVersion(w, TxSerializeType.NoWitness);
+    this.writePrefixBody(w);
+    return blake256(writerBytesView(w));
   }
 
   /** The transaction id (reversed-hex display form of the prefix hash). */
@@ -379,16 +382,23 @@ export class Transaction {
     return toHex(reverse(this.hash()));
   }
 
+  private witnessHashBytes(): Uint8Array {
+    const w = new Writer();
+    this.writeVersion(w, TxSerializeType.OnlyWitness);
+    this.writeWitnessBody(w);
+    return blake256(writerBytesView(w));
+  }
+
   /** The witness hash id (display form). */
   witnessTxid(): string {
-    return toHex(reverse(blake256(this.serializeWitness())));
+    return toHex(reverse(this.witnessHashBytes()));
   }
 
   /** The full hash id: `blake256(prefixHash ‖ witnessHash)`, display form. */
   fullTxid(): string {
     const concat = new Uint8Array(64);
-    concat.set(blake256(this.serializePrefix()), 0);
-    concat.set(blake256(this.serializeWitness()), 32);
+    concat.set(this.hash(), 0);
+    concat.set(this.witnessHashBytes(), 32);
     return toHex(reverse(blake256(concat)));
   }
 

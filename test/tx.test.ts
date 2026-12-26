@@ -378,6 +378,40 @@ describe("signature hash edge cases", () => {
     expect(bytesToHex(calcSignatureHash(subScript, SigHashType.All, tx, 1))).toBe(before);
   });
 
+  test("calcSignatureHash and signing entry points reject non-Uint8Array subScript with invalid-argument", () => {
+    const { tx } = buildFixtureTx();
+    const priv = hexToBytes(vectors.keys.privHex);
+    for (const [name, bad] of [
+      ["string", "76a914"],
+      ["null", null],
+      ["undefined", undefined],
+      ["array", [0x51]],
+      ["Int8Array", new Int8Array([0x51])],
+    ] as const) {
+      const s = bad as unknown as Uint8Array;
+      expect(errorCode(() => calcSignatureHash(s, SigHashType.All, tx, 0)), `sighash ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => rawTxInSignature(tx, 0, s, SigHashType.All, priv)), `rawSig ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => signatureScript(tx, 0, s, SigHashType.All, priv)), `sigScript ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(errorCode(() => signP2PKHInput(tx, 0, s, priv)), `signP2PKHInput ${name}`).toBe(
+        "invalid-argument",
+      );
+      expect(
+        errorCode(() => signP2PKHInputs(tx, [{ idx: 0, subScript: s, privateKey: priv }])),
+        `signP2PKHInputs ${name}`,
+      ).toBe("invalid-argument");
+    }
+    // Malformed byte scripts still report malformed-script.
+    expect(errorCode(() => calcSignatureHash(hexToBytes("4c"), SigHashType.All, tx, 0))).toBe(
+      "malformed-script",
+    );
+  });
+
   test("calcSignatureHash and serialize reject a mutated non-32-byte or non-byte outpoint hash", () => {
     // Transaction.inputs is public and mutable, so calcSignatureHash must
     // enforce the same 32-byte Uint8Array rule as serialize() instead of hashing

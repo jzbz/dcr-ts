@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { atomsToDcr, ATOMS_PER_COIN, dcrToAtoms } from "../src/amount.js";
 import {
+  englishWordlist,
   entropyToMnemonic,
   generateMnemonic,
   mnemonicToEntropy,
@@ -9,7 +10,7 @@ import {
   validateMnemonic,
 } from "../src/bip39.js";
 import { networks } from "../src/networks.js";
-import { bytesToHex, hexToBytes } from "./helpers.js";
+import { bytesToHex, errorCode, hexToBytes } from "./helpers.js";
 
 describe("amount", () => {
   test("round-trips and known conversions", () => {
@@ -35,10 +36,15 @@ describe("amount", () => {
     }
   });
 
-  test("rejects malformed input and excess precision", () => {
-    expect(() => dcrToAtoms("1.234567890")).toThrow();
-    expect(() => dcrToAtoms("abc")).toThrow();
-    expect(() => dcrToAtoms("")).toThrow();
+  test("rejects malformed input, excess precision, and oversized strings", () => {
+    expect(errorCode(() => dcrToAtoms("1.234567890"))).toBe("invalid-amount");
+    expect(errorCode(() => dcrToAtoms("abc"))).toBe("invalid-amount");
+    expect(errorCode(() => dcrToAtoms(""))).toBe("invalid-amount");
+    // Trimmed length cap (64 chars): accepted at the boundary (even with outer
+    // whitespace), rejected above it before BigInt parsing.
+    expect(dcrToAtoms("  " + "0".repeat(55) + "1.5000000" + "  ")).toBe(150_000_000n);
+    expect(errorCode(() => dcrToAtoms("9".repeat(65)))).toBe("invalid-amount");
+    expect(errorCode(() => dcrToAtoms("9".repeat(200_000)))).toBe("invalid-amount");
   });
 });
 
@@ -71,5 +77,39 @@ describe("bip39", () => {
     expect(key.isPrivate).toBe(true);
     expect(key.toString().startsWith("dprv")).toBe(true);
     expect(key.derivePath("m/44'/42'/0'/0/0").address().startsWith("Ds")).toBe(true);
+  });
+
+  test("mnemonicToMasterKey checks network before PBKDF2 and scans uncached wordlists once", () => {
+    // Error precedence is unchanged: invalid mnemonic still reports invalid-mnemonic
+    // even when network is invalid; valid mnemonic + invalid network reports invalid-argument.
+    expect(
+      errorCode(() => mnemonicToMasterKey("bad mnemonic", null as unknown as typeof networks.mainnet)),
+    ).toBe("invalid-mnemonic");
+    expect(
+      errorCode(() => mnemonicToMasterKey(mnemonic, null as unknown as typeof networks.mainnet)),
+    ).toBe("invalid-argument");
+
+    // Non-frozen custom wordlist: mnemonicToMasterKey runs assertWordlist once
+    // (same number of wordlist reads as validateMnemonic, not an extra scan).
+    const makeCounted = () => {
+      let reads = 0;
+      const list = [...englishWordlist];
+      const w0 = list[0]!;
+      Object.defineProperty(list, 0, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          reads++;
+          return w0;
+        },
+      });
+      return { list, reads: () => reads };
+    };
+    const forValidate = makeCounted();
+    expect(validateMnemonic(mnemonic, forValidate.list)).toBe(true);
+    const forMaster = makeCounted();
+    const key = mnemonicToMasterKey(mnemonic, networks.mainnet, "TREZOR", forMaster.list);
+    expect(key.isPrivate).toBe(true);
+    expect(forMaster.reads()).toBe(forValidate.reads());
   });
 });

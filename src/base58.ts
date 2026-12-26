@@ -12,7 +12,22 @@ import { hash256 } from "./hash.js";
 import { isBytes, shown, typeName } from "./bytes.js";
 
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const BASE = 58n;
+// 58^9 = 7_427_658_739_644_928 < Number.MAX_SAFE_INTEGER (2^53 - 1), so nine
+// base58 digits fit in one exact JS number and reduce BigInt work by ~9x.
+const CHUNK_DIGITS = 9;
+const BASE_CHUNK = 58n ** 9n;
+const POW58: readonly bigint[] = [
+  1n,
+  58n,
+  58n ** 2n,
+  58n ** 3n,
+  58n ** 4n,
+  58n ** 5n,
+  58n ** 6n,
+  58n ** 7n,
+  58n ** 8n,
+  BASE_CHUNK,
+];
 
 // Reverse lookup: char code -> value, or 255 for invalid.
 const INDEX = new Uint8Array(128).fill(255);
@@ -20,7 +35,13 @@ for (let i = 0; i < ALPHABET.length; i++) {
   INDEX[ALPHABET.charCodeAt(i)] = i;
 }
 
-/** Encode raw bytes as base58 (no checksum). */
+/**
+ * Encode raw bytes as base58 (no checksum).
+ *
+ * Cost is **quadratic** in `bytes.length`. There is deliberately no length cap
+ * here because the function is general-purpose; cap untrusted byte arrays at
+ * the call site before encoding.
+ */
 export function base58Encode(bytes: Uint8Array): string {
   // `BigInt(b)` below throws a bare SyntaxError for a non-numeric character and,
   // worse, succeeds for a numeric one — so a digit string encoded happily into a
@@ -30,18 +51,34 @@ export function base58Encode(bytes: Uint8Array): string {
   }
   // Preserve leading zero bytes as leading '1's.
   let zeros = 0;
-  while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+  const len = bytes.length;
+  while (zeros < len && bytes[zeros] === 0) zeros++;
 
   let num = 0n;
-  for (let i = zeros; i < bytes.length; i++) {
-    num = (num << 8n) | BigInt(bytes[i]!);
+  let i = zeros;
+  while (i + 4 <= len) {
+    const w =
+      ((bytes[i]! << 24) | (bytes[i + 1]! << 16) | (bytes[i + 2]! << 8) | bytes[i + 3]!) >>> 0;
+    num = (num << 32n) | BigInt(w);
+    i += 4;
+  }
+  while (i < len) {
+    num = (num << 8n) | BigInt(bytes[i++]!);
   }
 
   const digits: string[] = [];
-  while (num > 0n) {
-    const rem = num % BASE;
-    num /= BASE;
-    digits.push(ALPHABET[Number(rem)]!);
+  while (num >= BASE_CHUNK) {
+    let rem = Number(num % BASE_CHUNK);
+    num /= BASE_CHUNK;
+    for (let k = 0; k < CHUNK_DIGITS; k++) {
+      digits.push(ALPHABET[rem % 58]!);
+      rem = Math.floor(rem / 58);
+    }
+  }
+  let rem = Number(num);
+  while (rem > 0) {
+    digits.push(ALPHABET[rem % 58]!);
+    rem = Math.floor(rem / 58);
   }
   digits.reverse();
   return "1".repeat(zeros) + digits.join("");
@@ -53,8 +90,8 @@ export function base58Encode(bytes: Uint8Array): string {
  * base58 expands by at most log_58(256) ≈ 1.37 bytes of output per input byte,
  * which is how dcrd derives its own bounds (`stdaddr.DecodeAddressV0`'s
  * `maxV0AddrLen`, `hdkeychain.NewKeyFromString`'s `maxKeyLen`). Callers must cap
- * untrusted input *before* decoding: {@link base58Decode} accumulates one BigInt
- * digit at a time and is therefore quadratic, so an unbounded string is a cheap
+ * untrusted input *before* decoding: {@link base58Decode} accumulates into a
+ * single BigInt and is therefore quadratic, so an unbounded string is a cheap
  * way to stall the event loop.
  */
 export function maxBase58Length(decodedLen: number): number {
@@ -88,38 +125,62 @@ export function base58Decode(str: string): Uint8Array {
   if (typeof str !== "string") {
     throw err("invalid-argument", "base58Decode", `input must be a string, got ${typeName(str)}`);
   }
+  const n = str.length;
   let zeros = 0;
-  while (zeros < str.length && str[zeros] === "1") zeros++;
+  while (zeros < n && str[zeros] === "1") zeros++;
 
   let num = 0n;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    const val = code < 128 ? INDEX[code]! : 255;
-    // `shown` rather than the raw character: this is the everyday
-    // paste-an-address path, so the offending code unit is attacker-chosen by
-    // definition, and a newline or an ESC embedded verbatim in the message
-    // splits a log line or starts a terminal escape sequence in whatever renders
-    // it. Escaped, it still says exactly which character it was.
-    if (val === 255) {
-      const ch = String.fromCodePoint(str.codePointAt(i)!);
-      throw err("invalid-base58", "base58Decode", `invalid character ${shown(ch)} at index ${i}`);
+  let i = zeros;
+  while (i < n) {
+    const end = Math.min(i + CHUNK_DIGITS, n);
+    const count = end - i;
+    let chunk = 0;
+    for (; i < end; i++) {
+      const code = str.charCodeAt(i);
+      const val = code < 128 ? INDEX[code]! : 255;
+      // `shown` rather than the raw character: this is the everyday
+      // paste-an-address path, so the offending code unit is attacker-chosen by
+      // definition, and a newline or an ESC embedded verbatim in the message
+      // splits a log line or starts a terminal escape sequence in whatever renders
+      // it. Escaped, it still says exactly which character it was.
+      if (val === 255) {
+        const ch = String.fromCodePoint(str.codePointAt(i)!);
+        throw err("invalid-base58", "base58Decode", `invalid character ${shown(ch)} at index ${i}`);
+      }
+      chunk = chunk * 58 + val;
     }
-    num = num * BASE + BigInt(val);
+    num = num * POW58[count]! + BigInt(chunk);
   }
 
   // Unpack the big integer directly backwards into a Uint8Array (big-endian),
   // leaving `zeros` leading zero bytes in place with no intermediate JS array.
-  const maxTail = Math.ceil(((str.length - zeros) * 733) / 1000) + 1;
+  const maxTail = Math.ceil(((n - zeros) * 733) / 1000) + 1;
   const scratch = new Uint8Array(zeros + maxTail);
   let pos = scratch.length;
   while (num > 0n) {
-    scratch[--pos] = Number(num & 0xffn);
-    num >>= 8n;
+    let w = Number(num & 0xffffffffn);
+    num >>= 32n;
+    if (num > 0n) {
+      scratch[--pos] = w & 0xff;
+      scratch[--pos] = (w >>> 8) & 0xff;
+      scratch[--pos] = (w >>> 16) & 0xff;
+      scratch[--pos] = (w >>> 24) & 0xff;
+    } else {
+      while (w > 0) {
+        scratch[--pos] = w & 0xff;
+        w >>>= 8;
+      }
+    }
   }
   return scratch.slice(pos - zeros);
 }
 
-/** base58check-encode: append the 4-byte double-BLAKE-256 checksum. */
+/**
+ * base58check-encode: append the 4-byte double-BLAKE-256 checksum.
+ *
+ * Inherits {@link base58Encode}'s **quadratic** cost and lack of a length cap;
+ * cap untrusted byte arrays at the call site before calling directly.
+ */
 export function checkEncode(data: Uint8Array): string {
   const checksum = hash256(data).subarray(0, 4);
   const full = new Uint8Array(data.length + 4);

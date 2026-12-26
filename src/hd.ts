@@ -110,6 +110,28 @@ function leadingZeros(key: Uint8Array): number {
   return n;
 }
 
+/**
+ * Throw unless `network` carries valid four-byte extended-key version prefixes.
+ * Shared by {@link ExtendedKey.fromSeed} and `mnemonicToMasterKey` so an invalid
+ * network fails before PBKDF2 runs.
+ *
+ * @internal
+ */
+export function assertExtendedKeyNetwork(network: Network, who: string): void {
+  if (
+    typeof network !== "object" ||
+    network === null ||
+    !isPrefixBytes(network.hdPrivateKeyId, 4) ||
+    !isPrefixBytes(network.hdPublicKeyId, 4)
+  ) {
+    throw err(
+      "invalid-argument",
+      who,
+      `network must be a Network whose extended-key versions are four bytes each, got ${typeName(network)}`,
+    );
+  }
+}
+
 /** A BIP32 extended key with Decred version bytes. */
 export class ExtendedKey {
   private constructor(
@@ -167,18 +189,7 @@ export class ExtendedKey {
     // version fields into a Uint8Array, which would wrap a value out of byte
     // range onto another network's version rather than refuse it — and before
     // this, a `null` network built a key that only failed on first use.
-    if (
-      typeof network !== "object" ||
-      network === null ||
-      !isPrefixBytes(network.hdPrivateKeyId, 4) ||
-      !isPrefixBytes(network.hdPublicKeyId, 4)
-    ) {
-      throw err(
-        "invalid-argument",
-        "ExtendedKey.fromSeed",
-        `network must be a Network whose extended-key versions are four bytes each, got ${typeName(network)}`,
-      );
-    }
+    assertExtendedKeyNetwork(network, "ExtendedKey.fromSeed");
     const I = hmac(sha512, MASTER_HMAC_KEY, seed);
     const il = I.subarray(0, 32);
     const ir = I.subarray(32, 64);
